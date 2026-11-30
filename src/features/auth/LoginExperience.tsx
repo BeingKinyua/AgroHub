@@ -1,44 +1,35 @@
-'use client';
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
-  ChevronDown,
-  ChevronUp,
   Eye,
   EyeOff,
-  KeyRound,
   Leaf,
   Lock,
   ShieldAlert,
-} from 'lucide-react';
-import { useBos } from '@/lib/services/bos-context';
-import { IMAGE_PATHS } from '@/lib/services/initial-data';
-import { ResilientImage } from '@/components/ui/primitives';
+} from "lucide-react";
+import { useBos } from "@/lib/services/bos-context";
+import { IMAGE_PATHS } from "@/lib/services/initial-data";
+import { ResilientImage } from "@/components/ui/primitives";
 
 export function LoginExperience() {
   const router = useRouter();
-  const {
-    currentUser,
-    isInitialized,
-    loginWithCredentials,
-    users,
-  } = useBos();
+  const { currentUser, isInitialized, loginWithCredentials } = useBos();
 
-  const [email, setEmail] = useState('w.mwangi@agrodeliveries.co.ke');
-  const [password, setPassword] = useState('AgroBOS#2026');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [restrictedStatus, setRestrictedStatus] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [showQuickFill, setShowQuickFill] = useState(false);
 
   useEffect(() => {
-    if (isInitialized && currentUser && currentUser.status === 'Active') {
-      router.replace('/dashboard');
+    if (isInitialized && currentUser && currentUser.status === "Active") {
+      router.replace("/dashboard");
     }
   }, [isInitialized, currentUser, router]);
 
@@ -52,21 +43,14 @@ export function LoginExperience() {
     setSubmitting(false);
 
     if (!res.ok) {
-      if (res.status === 'Suspended' || res.status === 'Disabled') {
+      if (res.status === "Suspended" || res.status === "Disabled") {
         setRestrictedStatus(res.status);
       }
-      setErrorMsg(res.error || 'Authentication failed.');
+      setErrorMsg(res.error || "Authentication failed.");
       return;
     }
 
-    router.push('/dashboard');
-  };
-
-  const handleQuickFill = (targetEmail: string) => {
-    setEmail(targetEmail);
-    setPassword('AgroBOS#2026');
-    setErrorMsg(null);
-    setRestrictedStatus(null);
+    router.push("/dashboard");
   };
 
   return (
@@ -78,12 +62,12 @@ export function LoginExperience() {
           <div className="lg:col-span-6 xl:col-span-5 p-6 sm:p-10 lg:p-12 flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-3">
-                  <div className="size-9 shrink-0 rounded-lg bg-[var(--nav-bg)] flex items-center justify-center text-[var(--nav-active)]">
-                    <Leaf aria-hidden="true" className="size-4" />
-                  </div>
-                  <div className="font-heading text-sm font-semibold tracking-wide text-[var(--text-primary)]">
-                    AGRO-DELIVERIES KE.
-                  </div>
+                <div className="size-9 shrink-0 rounded-lg bg-[var(--nav-bg)] flex items-center justify-center text-[var(--nav-active)]">
+                  <Leaf aria-hidden="true" className="size-4" />
+                </div>
+                <div className="font-heading text-sm font-semibold tracking-wide text-[var(--text-primary)]">
+                  AGRO-DELIVERIES KE.
+                </div>
               </div>
               <h1 className="font-heading text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)] mt-8">
                 Welcome back.
@@ -94,16 +78,23 @@ export function LoginExperience() {
 
               {/* Restricted Account Status Notice (Suspended / Disabled) */}
               {restrictedStatus && (
-                <div role="alert" className="mt-6 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4 text-sm text-[var(--status-danger-fg)]">
+                <div
+                  role="alert"
+                  className="mt-6 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4 text-sm text-[var(--status-danger-fg)]"
+                >
                   <div className="flex items-start gap-2.5">
-                    <ShieldAlert aria-hidden="true" className="size-4 shrink-0 mt-0.5" />
+                    <ShieldAlert
+                      aria-hidden="true"
+                      className="size-4 shrink-0 mt-0.5"
+                    />
                     <div>
                       <div className="font-semibold">
                         Account Status: {restrictedStatus}
                       </div>
                       <p className="mt-1 leading-relaxed">
-                        {errorMsg} Only active internal accounts authorized by an
-                        Administrator may enter the Business Operating System.
+                        {errorMsg} Only active internal accounts authorized by
+                        an Administrator may enter the Business Operating
+                        System.
                       </p>
                     </div>
                   </div>
@@ -112,18 +103,21 @@ export function LoginExperience() {
 
               {/* Standard Auth Error */}
               {errorMsg && !restrictedStatus && (
-                <div role="alert" className="mt-6 flex items-start gap-2.5 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4 text-sm text-[var(--status-danger-fg)]">
-                  <AlertCircle aria-hidden="true" className="size-4 shrink-0 mt-0.5" />
+                <div
+                  role="alert"
+                  className="mt-6 flex items-start gap-2.5 rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4 text-sm text-[var(--status-danger-fg)]"
+                >
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="size-4 shrink-0 mt-0.5"
+                  />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="mt-7 space-y-5" noValidate>
+              <form onSubmit={handleSubmit} className="mt-7 space-y-5">
                 <div>
-                  <label
-                    htmlFor="work-email"
-                    className="ui-label mb-1.5 block"
-                  >
+                  <label htmlFor="work-email" className="ui-label mb-1.5 block">
                     Work email
                   </label>
                   <input
@@ -140,10 +134,7 @@ export function LoginExperience() {
 
                 <div>
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2">
-                    <label
-                      htmlFor="work-password"
-                      className="ui-label"
-                    >
+                    <label htmlFor="work-password" className="ui-label">
                       Password
                     </label>
                     <Link
@@ -156,7 +147,7 @@ export function LoginExperience() {
                   <div className="relative">
                     <input
                       id="work-password"
-                      type={showPassword ? 'text' : 'password'}
+                      type={showPassword ? "text" : "password"}
                       required
                       autoComplete="current-password"
                       value={password}
@@ -168,7 +159,9 @@ export function LoginExperience() {
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       className="ui-button ui-button-ghost ui-button-icon absolute right-0 top-1/2 -translate-y-1/2"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={
+                        showPassword ? "Hide password" : "Show password"
+                      }
                     >
                       {showPassword ? (
                         <EyeOff aria-hidden="true" className="size-4" />
@@ -184,7 +177,7 @@ export function LoginExperience() {
                   disabled={submitting}
                   className="ui-button ui-button-primary w-full"
                 >
-                  <span>{submitting ? 'Signing in...' : 'Sign in'}</span>
+                  <span>{submitting ? "Signing in..." : "Sign in"}</span>
                   <ArrowRight aria-hidden="true" className="size-4" />
                 </button>
               </form>
@@ -201,66 +194,29 @@ export function LoginExperience() {
                     Fresh Produce · Inventory · Distribution
                   </div>
                   <div className="text-xs text-[var(--nav-text-muted)]">
-                    Nairobi Cold Hub A · Embakasi Dry Bulk · Westlands Cross-Dock
+                    Nairobi Cold Hub A · Embakasi Dry Bulk · Westlands
+                    Cross-Dock
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Governance Note + Evaluator Directory Quick-Fill */}
+            {/* Internal Access Governance */}
             <div className="mt-8 pt-5 border-t border-[var(--border-subtle)]">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--text-secondary)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <Lock aria-hidden="true" className="size-4 shrink-0 text-[var(--brand-accent)]" />
-                  <span>Internal operator access only · Administrator onboarded</span>
+              <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+                <Lock
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-[var(--brand-accent)]"
+                />
+                <span>
+                  Internal operator access only · Administrator onboarded
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowQuickFill((v) => !v)}
-                  aria-expanded={showQuickFill}
-                  aria-controls={showQuickFill ? 'test-accounts' : undefined}
-                  className="ui-button ui-button-secondary"
-                >
-                  <KeyRound aria-hidden="true" className="size-4" />
-                  <span>Test Accounts</span>
-                  {showQuickFill ? (
-                    <ChevronUp aria-hidden="true" className="size-4" />
-                  ) : (
-                    <ChevronDown aria-hidden="true" className="size-4" />
-                  )}
-                </button>
               </div>
-
-              {showQuickFill && (
-                <div id="test-accounts" className="mt-3 max-h-56 space-y-2 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                  <div className="ui-meta">
-                    Click any internal operator account to populate credentials for RBAC evaluation:
-                  </div>
-                  {users.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => handleQuickFill(u.email)}
-                      aria-pressed={email.toLowerCase() === u.email.toLowerCase()}
-                      className={`ui-button ui-button-ghost w-full flex-col items-start justify-center gap-1 px-2 text-left sm:flex-row sm:items-center sm:justify-between ${
-                        email.toLowerCase() === u.email.toLowerCase()
-                          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                          : ''
-                      }`}
-                    >
-                      <span className="max-w-full truncate">
-                        {u.fullName} · <span className="text-[var(--text-secondary)]">{u.roleName}</span>
-                      </span>
-                      <span className="ui-meta shrink-0 font-mono-tabular">
-                        {u.status === 'Suspended' ? 'Suspended' : u.email.split('@')[0]}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
             <footer className="ui-meta mt-3 py-2 text-center">
-              <span>© 2026 Agro-Deliveries Kenya Internal Business Operating System.</span>
+              <span>
+                © 2026 Agro-Deliveries Kenya Internal Business Operating System.
+              </span>
             </footer>
           </div>
 
@@ -273,33 +229,6 @@ export function LoginExperience() {
             />
             {/* Measured Scrim Overlay */}
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--nav-bg)]/90 via-[var(--nav-bg)]/35 to-[var(--nav-bg)]/20" />
-
-            {/* Subtle Floating Contextual Labels over the image */}
-            <div className="absolute top-8 left-8 right-8 flex items-center justify-between pointer-events-none">
-              <div className="rounded-xl border border-[var(--nav-border)] bg-[var(--nav-bg)]/65 px-3.5 py-2 text-xs font-medium text-[var(--nav-text)] backdrop-blur-md">
-                Fresh Produce
-              </div>
-              <div className="rounded-xl border border-[var(--nav-border)] bg-[var(--nav-bg)]/65 px-3.5 py-2 text-xs font-medium text-[var(--nav-text)] backdrop-blur-md">
-                Inventory
-              </div>
-              <div className="rounded-xl border border-[var(--nav-border)] bg-[var(--nav-bg)]/65 px-3.5 py-2 text-xs font-medium text-[var(--nav-text)] backdrop-blur-md">
-                Distribution
-              </div>
-            </div>
-
-            {/* Bottom Operational Context Caption */}
-            <div className="absolute bottom-8 left-8 right-8 rounded-[var(--radius-card)] border border-[var(--nav-border)] bg-[var(--nav-bg)]/75 p-6 text-[var(--nav-text)] backdrop-blur-md">
-              <div className="text-xs font-medium text-[var(--nav-active)]">
-                UNIFIED BUSINESS OPERATING SYSTEM
-              </div>
-              <h2 className="mt-1 font-heading text-xl font-semibold">
-                Procurement, Cold-Chain FEFO Inventory, Fulfillment & Institutional Finance
-              </h2>
-              <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-[var(--nav-text-muted)]">
-                Serving schools, hospitals, hotels, restaurants, and retail hubs across Kenya
-                from a single permission-governed operational platform.
-              </p>
-            </div>
           </div>
         </div>
       </main>
