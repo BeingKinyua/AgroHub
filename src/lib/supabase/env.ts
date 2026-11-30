@@ -1,32 +1,40 @@
 const PLACEHOLDER_VALUES = [
-  "your-project-ref",
-  "your-supabase-anon-key",
-  "your-supabase-publishable-key",
-  "placeholder",
+  "NEXT_PUBLIC_SUPABASE_URL",
+  "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
 ];
 
-function getRequiredPublicEnv(name: string): string {
-  const value = process.env[name]?.trim();
+function validateValue(name: string, value: string | undefined): string {
+  const normalized = value?.trim();
 
-  if (!value) {
+  if (!normalized) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
 
   if (
     PLACEHOLDER_VALUES.some((placeholder) =>
-      value.toLowerCase().includes(placeholder),
+      normalized.toLowerCase().includes(placeholder),
     )
   ) {
     throw new Error(`Invalid placeholder value for ${name}`);
   }
 
-  return value;
+  return normalized;
 }
 
 export function getSupabasePublicEnv() {
-  const url = getRequiredPublicEnv("NEXT_PUBLIC_SUPABASE_URL");
-  const publishableKey = getRequiredPublicEnv(
+  // IMPORTANT:
+  // Use direct process.env references.
+  // Next.js needs these expressions to statically inline
+  // public environment variables into browser bundles.
+
+  const url = validateValue(
+    "NEXT_PUBLIC_SUPABASE_URL",
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+  );
+
+  const publishableKey = validateValue(
     "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
   );
 
   let parsedUrl: URL;
@@ -42,11 +50,16 @@ export function getSupabasePublicEnv() {
   }
 
   if (
-    process.env.NODE_ENV === "production" &&
-    parsedUrl.protocol !== "https:"
+    parsedUrl.hostname === "localhost" ||
+    parsedUrl.hostname === "127.0.0.1"
   ) {
-    throw new Error("Production Supabase URLs must use HTTPS.");
+    // Local Supabase development is allowed to use HTTP.
+  } else if (parsedUrl.protocol !== "https:") {
+    throw new Error("Remote Supabase URLs must use HTTPS.");
   }
 
-  return { url, publishableKey };
+  return {
+    url,
+    publishableKey,
+  };
 }

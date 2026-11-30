@@ -9,6 +9,7 @@ import React, {
   useState,
   useMemo,
 } from "react";
+import { usePathname } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { fetchInternalUserProfile } from "@/lib/services/auth-profile";
 import {
@@ -676,6 +677,7 @@ const INITIAL_SUPPLIERS_WITH_OFFERINGS = INITIAL_SUPPLIERS.map((supplier) => ({
 
 export function BosProvider({ children }: { children: React.ReactNode }) {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+  const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<InternalUser | null>(null);
   const [isInitialized, setIsInitialized] = useState(false);
   const [demoModeEnabled, setDemoModeState] = useState(false);
@@ -765,20 +767,24 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
 
     const initialize = async () => {
-      try {
-        const { data: { user }, error } = await supabase.auth.getUser();
-        if (error) throw error;
+      // Recovery links create a short-lived Supabase session without requiring
+      // an application profile. Keep the reset route independent of BOS identity.
+      if (pathname !== "/reset-password") {
+        try {
+          const { data: { user }, error } = await supabase.auth.getUser();
+          if (error) throw error;
 
-        if (user) {
-          const { user: profile } = await fetchInternalUserProfile(supabase, user.id);
-          if (profile?.status === "Active") {
-            if (!cancelled) setCurrentUser(profile);
-          } else {
-            await supabase.auth.signOut();
+          if (user) {
+            const { user: profile } = await fetchInternalUserProfile(supabase, user.id);
+            if (profile?.status === "Active") {
+              if (!cancelled) setCurrentUser(profile);
+            } else {
+              await supabase.auth.signOut();
+            }
           }
+        } catch {
+          // Remain unauthenticated if session verification fails.
         }
-      } catch {
-        // Remain unauthenticated if session verification fails.
       }
 
       try {
@@ -803,7 +809,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
     void initialize();
     return () => { cancelled = true; };
-  }, [supabase]);
+  }, [pathname, supabase]);
 
   // Apply light / dark / system class to documentElement
   useEffect(() => {

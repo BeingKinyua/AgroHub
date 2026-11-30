@@ -2,10 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowLeft, CheckCircle2, Leaf } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 
 export default function ResetPasswordPage() {
+  const router = useRouter();
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -54,13 +56,20 @@ export default function ResetPasswordPage() {
 
     setSubmitting(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) {
-        setErrorMsg(error.message || 'Unable to update your password. Please try again.');
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) {
+        setErrorMsg(updateError.message || 'Unable to update your password. Please try again.');
         return;
       }
+
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
+      if (signOutError) {
+        setErrorMsg('Your password was updated, but this session could not be ended. Please sign out before continuing.');
+        return;
+      }
+
       setCompleted(true);
-      await supabase.auth.signOut();
+      window.setTimeout(() => router.replace('/login'), 1500);
     } catch {
       setErrorMsg('Unable to contact the authentication service. Please try again.');
     } finally {
@@ -104,11 +113,11 @@ export default function ResetPasswordPage() {
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
               <label htmlFor="new-password" className="ui-label mb-1.5 block">New password</label>
-              <input id="new-password" type="password" autoComplete="new-password" required minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="ui-field w-full" />
+              <input id="new-password" type="password" autoComplete="new-password" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="ui-field w-full" />
             </div>
             <div>
               <label htmlFor="confirm-password" className="ui-label mb-1.5 block">Confirm password</label>
-              <input id="confirm-password" type="password" autoComplete="new-password" required minLength={6} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="ui-field w-full" />
+              <input id="confirm-password" type="password" autoComplete="new-password" required minLength={8} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="ui-field w-full" />
             </div>
             <button type="submit" disabled={submitting} className="ui-button ui-button-primary w-full">
               {submitting ? 'Updating password...' : 'Update password'}

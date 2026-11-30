@@ -202,7 +202,7 @@ export function LoginExperience() {
             </div>
 
             {/* Internal Access Governance */}
-            <div className="mt-8 pt-5 border-t border-[var(--border-subtle)]">
+            <div className="mt-8 pt-5">
               <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
                 <Lock
                   aria-hidden="true"
