@@ -92,6 +92,8 @@ export interface InternalUser {
   phone: string;
   lastActiveAt: string;
   invitedBy: string;
+  /** Database-resolved permission keys for authenticated operators. */
+  permissions?: PermissionKey[];
 }
 
 export type UnitOfMeasure =

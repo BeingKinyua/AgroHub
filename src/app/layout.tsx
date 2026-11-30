@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Inter, Manrope, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
-import { BosProvider } from '@/lib/services/bos-context';
+import { AppProviders } from '@/providers/app-providers';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -48,7 +48,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen antialiased"
       >
-        <BosProvider>{children}</BosProvider>
+        <AppProviders>{children}</AppProviders>
       </body>
     </html>
   );

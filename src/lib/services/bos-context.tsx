@@ -2,16 +2,14 @@
 
 import React, {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
-  useMemo,
 } from "react";
-import { usePathname } from "next/navigation";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { fetchInternalUserProfile } from "@/lib/services/auth-profile";
+import { useAuth } from "@/providers/auth-provider";
+import { useUi } from "@/providers/ui-provider";
+import type { ThemeMode, ToastItem } from "@/providers/ui-provider";
 import {
   AccountStatus,
   ApprovalRequestRecord,
@@ -129,7 +127,7 @@ import {
   INITIAL_WAREHOUSES,
 } from "@/lib/services/initial-data";
 
-export type ThemeMode = "light" | "dark" | "system";
+export type { ThemeMode, ToastItem } from "@/providers/ui-provider";
 
 type SupplierDetailsInput = Pick<
   SupplierRecord,
@@ -143,13 +141,6 @@ type SupplierDetailsInput = Pick<
   | "paymentTerms"
   | "paymentDetails"
 > & { suppliedProducts?: SupplierOfferingInput[] };
-
-export interface ToastItem {
-  id: string;
-  title: string;
-  description?: string;
-  tone: "success" | "warning" | "error" | "info";
-}
 
 interface BosContextValue {
   // Authentication & Session
@@ -558,20 +549,7 @@ interface BosContextValue {
   ) => Promise<{ ok: boolean; message: string }>;
 }
 
-const DEFAULT_WIDGETS = [
-  "kpi_row",
-  "revenue_fulfillment_chart",
-  "operational_intelligence",
-  "fefo_expiry_radar",
-  "pending_approvals",
-  "recent_orders_table",
-];
-
 const BosContext = createContext<BosContextValue | undefined>(undefined);
-
-const STORAGE_KEY_THEME = "agro_bos_theme_v1";
-const STORAGE_KEY_WIDGETS = "agro_bos_widgets_v1";
-const STORAGE_KEY_DEMO = "agro_bos_demo_mode_v1";
 
 export const INITIAL_PODS: PODEvidenceRecord[] = [
   {
@@ -676,15 +654,10 @@ const INITIAL_SUPPLIERS_WITH_OFFERINGS = INITIAL_SUPPLIERS.map((supplier) => ({
 }));
 
 export function BosProvider({ children }: { children: React.ReactNode }) {
-  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
-  const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<InternalUser | null>(null);
-  const [isInitialized, setIsInitialized] = useState(false);
-  const [demoModeEnabled, setDemoModeState] = useState(false);
-
-  const [theme, setThemeState] = useState<ThemeMode>("light");
-  const [resolvedDark, setResolvedDark] = useState(false);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const auth = useAuth();
+  const ui = useUi();
+  const { currentUser, setCurrentUser } = auth;
+  const { pushToast } = ui;
 
   const [roles, setRoles] = useState<RoleDefinition[]>(DEFAULT_ROLES);
   const [users, setUsers] = useState<InternalUser[]>(INITIAL_USERS);
@@ -747,119 +720,6 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const [supplierPayments, setSupplierPayments, currentSupplierPayments] =
     useBusinessRecords(INITIAL_SUPPLIER_PAYMENTS);
   const [deletedSkus, setDeletedSkus] = useState<string[]>([]);
-  const [enabledWidgets, setEnabledWidgets] =
-    useState<string[]>(DEFAULT_WIDGETS);
-
-  const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
-    const id = `tst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  // Hydrate the verified Supabase session and local UI preferences.
-  useEffect(() => {
-    let cancelled = false;
-
-    const initialize = async () => {
-      // Recovery links create a short-lived Supabase session without requiring
-      // an application profile. Keep the reset route independent of BOS identity.
-      if (pathname !== "/reset-password") {
-        try {
-          const { data: { user }, error } = await supabase.auth.getUser();
-          if (error) throw error;
-
-          if (user) {
-            const { user: profile } = await fetchInternalUserProfile(supabase, user.id);
-            if (profile?.status === "Active") {
-              if (!cancelled) setCurrentUser(profile);
-            } else {
-              await supabase.auth.signOut();
-            }
-          }
-        } catch {
-          // Remain unauthenticated if session verification fails.
-        }
-      }
-
-      try {
-        const savedTheme = localStorage.getItem(STORAGE_KEY_THEME) as ThemeMode | null;
-        if (savedTheme && ["light", "dark", "system"].includes(savedTheme)) {
-          setThemeState(savedTheme);
-        }
-        const savedWidgets = localStorage.getItem(STORAGE_KEY_WIDGETS);
-        if (savedWidgets) {
-          const parsed = JSON.parse(savedWidgets);
-          if (Array.isArray(parsed) && parsed.length > 0) setEnabledWidgets(parsed);
-        }
-        if (localStorage.getItem(STORAGE_KEY_DEMO) === "true") {
-          setDemoModeState(true);
-        }
-      } catch {
-        // Ignore local UI preference storage errors.
-      } finally {
-        if (!cancelled) setIsInitialized(true);
-      }
-    };
-
-    void initialize();
-    return () => { cancelled = true; };
-  }, [pathname, supabase]);
-
-  // Apply light / dark / system class to documentElement
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const root = document.documentElement;
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-
-    const applyMode = () => {
-      const isDark =
-        theme === "dark" || (theme === "system" && mediaQuery.matches);
-      setResolvedDark(isDark);
-      if (isDark) {
-        root.classList.add("dark");
-      } else {
-        root.classList.remove("dark");
-      }
-    };
-
-    applyMode();
-    mediaQuery.addEventListener("change", applyMode);
-    return () => mediaQuery.removeEventListener("change", applyMode);
-  }, [theme]);
-
-  const setTheme = (mode: ThemeMode) => {
-    setThemeState(mode);
-    try {
-      localStorage.setItem(STORAGE_KEY_THEME, mode);
-    } catch {
-      // ignore
-    }
-  };
-
-  const setDemoModeEnabled = (enabled: boolean) => {
-    setDemoModeState(enabled);
-    try {
-      localStorage.setItem(STORAGE_KEY_DEMO, String(enabled));
-    } catch {
-      // ignore
-    }
-    pushToast({
-      title: enabled
-        ? "Prototype Evaluation Mode Enabled"
-        : "Prototype Mode Hidden",
-      description: enabled
-        ? "Persona testing controls are now available in Settings → Preferences."
-        : "Production UI mode active.",
-      tone: "info",
-    });
-  };
-
   const appendAudit = (
     module: string,
     entity: string,
@@ -898,58 +758,18 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     email: string,
     password: string,
   ): Promise<{ ok: boolean; error?: string; status?: AccountStatus }> => {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail || !password) {
-      return {
-        ok: false,
-        error: "Enter your work email and password.",
-      };
-    }
-
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password,
-      });
-      if (error || !data.user) {
-        return { ok: false, error: "Invalid work email or password." };
-      }
-
-      const { user: profile, error: profileError } =
-        await fetchInternalUserProfile(supabase, data.user.id);
-      if (profileError || !profile) {
-        await supabase.auth.signOut();
-        return {
-          ok: false,
-          error: "Your account does not have an internal operator profile. Please contact an Administrator.",
-        };
-      }
-
-      if (profile.status !== "Active") {
-        await supabase.auth.signOut();
-        return {
-          ok: false,
-          status: profile.status,
-          error: `Your internal operator account is currently ${profile.status}. Access to the Business Operating System is blocked.`,
-        };
-      }
-
-      setCurrentUser(profile);
+    const result = await auth.loginWithCredentials(email, password);
+    if (result.ok && result.user) {
       appendAudit(
         "Authentication",
-        `Session (${profile.email})`,
+        `Session (${result.user.email})`,
         "Operator Signed In via Supabase Auth",
         "Unauthenticated",
-        `Active Session (${profile.roleName})`,
-        profile,
+        `Active Session (${result.user.roleName})`,
+        result.user,
       );
-      return { ok: true, status: profile.status };
-    } catch {
-      return {
-        ok: false,
-        error: "Unable to authenticate at this time. Please try again.",
-      };
     }
+    return { ok: result.ok, error: result.error, status: result.status };
   };
 
   const logout = async (): Promise<void> => {
@@ -962,16 +782,14 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         "Signed Out",
       );
     }
-    const { error } = await supabase.auth.signOut();
-    if (error) {
+    const result = await auth.logout();
+    if (!result.ok) {
       pushToast({
         title: "Sign out failed",
         description: "Unable to terminate the current session. Please retry.",
         tone: "error",
       });
-      return;
     }
-    setCurrentUser(null);
   };
 
   const switchTestPersona = (_userId: string) => {
@@ -1005,56 +823,6 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         tone: "success",
       });
     };
-
-  const toggleDashboardWidget = (widgetId: string) => {
-    setEnabledWidgets((prev) => {
-      const next = prev.includes(widgetId)
-        ? prev.filter((id) => id !== widgetId)
-        : [...prev, widgetId];
-      try {
-        localStorage.setItem(STORAGE_KEY_WIDGETS, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
-
-  const moveDashboardWidget = (widgetId: string, direction: "up" | "down") => {
-    setEnabledWidgets((prev) => {
-      const idx = prev.indexOf(widgetId);
-      if (idx === -1) return prev;
-      const targetIdx = direction === "up" ? idx - 1 : idx + 1;
-      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
-      const copy = [...prev];
-      const [item] = copy.splice(idx, 1);
-      copy.splice(targetIdx, 0, item);
-      try {
-        localStorage.setItem(STORAGE_KEY_WIDGETS, JSON.stringify(copy));
-      } catch {
-        // ignore
-      }
-      return copy;
-    });
-  };
-
-  const resetDashboardWidgets = () => {
-    setEnabledWidgets(DEFAULT_WIDGETS);
-    try {
-      localStorage.setItem(
-        STORAGE_KEY_WIDGETS,
-        JSON.stringify(DEFAULT_WIDGETS),
-      );
-    } catch {
-      // ignore
-    }
-    pushToast({
-      title: "Dashboard Layout Reset",
-      description:
-        "Restored default role-aware operational widget arrangement.",
-      tone: "info",
-    });
-  };
 
   const verifyServerAction = async (
     requiredPermission: PermissionKey,
@@ -5351,19 +5119,19 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     <BosContext.Provider
       value={{
         currentUser,
-        isInitialized,
+        isInitialized: auth.isInitialized && ui.isInitialized,
         loginWithCredentials,
         logout,
         switchTestPersona,
         updateCurrentUserProfile,
-        demoModeEnabled,
-        setDemoModeEnabled,
-        theme,
-        resolvedDark,
-        setTheme,
-        toasts,
+        demoModeEnabled: ui.demoModeEnabled,
+        setDemoModeEnabled: ui.setDemoModeEnabled,
+        theme: ui.theme,
+        resolvedDark: ui.resolvedDark,
+        setTheme: ui.setTheme,
+        toasts: ui.toasts,
         pushToast,
-        dismissToast,
+        dismissToast: ui.dismissToast,
         roles,
         can,
         activePermissions,
@@ -5390,10 +5158,10 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         supplierPayables,
         supplierPayments,
         deletedSkus,
-        enabledWidgets,
-        toggleDashboardWidget,
-        moveDashboardWidget,
-        resetDashboardWidgets,
+        enabledWidgets: ui.enabledWidgets,
+        toggleDashboardWidget: ui.toggleDashboardWidget,
+        moveDashboardWidget: ui.moveDashboardWidget,
+        resetDashboardWidgets: ui.resetDashboardWidgets,
         createOrder,
         advanceOrderStatus,
         recordDeliveryArrival,

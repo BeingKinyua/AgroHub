@@ -202,6 +202,7 @@ export function hasPermission(
   roles: RoleDefinition[] = DEFAULT_ROLES
 ): boolean {
   if (!user || user.status !== 'Active') return false;
+  if (user.permissions) return user.permissions.includes(permission);
   const perms = getRolePermissions(user.roleId, roles);
   return perms.includes(permission);
 }

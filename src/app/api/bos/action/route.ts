@@ -1,47 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { DEFAULT_ROLES, hasPermission } from '@/lib/permissions/rbac';
-import { INITIAL_USERS } from '@/lib/services/initial-data';
-import { PermissionKey } from '@/types/domain/bos';
+import { hasDatabasePermission } from '@/lib/auth/identity-access';
+import { getCurrentOperator, getOperatorRoleAccess } from '@/lib/auth/server-identity';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { actorEmail, requiredPermission, actionName, payload } = body as {
-      actorEmail: string;
-      requiredPermission?: PermissionKey;
-      actionName: string;
-      payload?: Record<string, unknown>;
-    };
-
-    const actor = INITIAL_USERS.find(
-      (u) => u.email.toLowerCase() === (actorEmail || '').toLowerCase()
-    );
-
-    if (!actor) {
+    const operator = await getCurrentOperator();
+    if (operator.ok === false) {
       return NextResponse.json(
-        { error: 'Unauthorized: Internal operator session not recognized.' },
-        { status: 401 }
+        { error: operator.error },
+        { status: operator.status },
       );
     }
 
-    if (actor.status !== 'Active') {
+    const body = (await req.json()) as {
+      requiredPermission?: string;
+      actionName?: string;
+      payload?: Record<string, unknown>;
+    };
+
+    if (
+      !body ||
+      typeof body.actionName !== 'string' ||
+      (body.requiredPermission !== undefined &&
+        typeof body.requiredPermission !== 'string')
+    ) {
       return NextResponse.json(
-        {
-          error: `Account Restricted: Operator status is ${actor.status}. Contact System Administrator.`,
-        },
-        { status: 403 }
+        { error: 'Invalid server action request payload.' },
+        { status: 400 },
+      );
+    }
+
+    const roleAccess = await getOperatorRoleAccess(operator.profile);
+    if (roleAccess.error || !roleAccess.role) {
+      return NextResponse.json(
+        { error: roleAccess.error ?? 'Unable to verify the operator role.' },
+        { status: 503 },
       );
     }
 
     if (
-      requiredPermission &&
-      !hasPermission(actor, requiredPermission, DEFAULT_ROLES)
+      body.requiredPermission &&
+      !hasDatabasePermission(body.requiredPermission, roleAccess.permissions)
     ) {
       return NextResponse.json(
         {
-          error: `RBAC Authorization Denied: Missing required permission '${requiredPermission}' for action '${actionName}'.`,
+          error: `RBAC Authorization Denied: Missing required permission '${body.requiredPermission}' for action '${body.actionName}'.`,
         },
-        { status: 403 }
+        { status: 403 },
       );
     }
 
@@ -49,18 +54,18 @@ export async function POST(req: NextRequest) {
       ok: true,
       verifiedAt: new Date().toISOString(),
       actor: {
-        id: actor.id,
-        fullName: actor.fullName,
-        roleName: actor.roleName,
-        email: actor.email,
+        id: operator.profile.id,
+        fullName: operator.profile.fullName,
+        roleName: roleAccess.role.name,
+        email: operator.profile.email,
       },
-      actionName,
-      payload,
+      actionName: body.actionName,
+      payload: body.payload,
     });
   } catch {
     return NextResponse.json(
-      { error: 'Invalid server action request payload.' },
-      { status: 400 }
+      { error: 'Unable to verify this server action request.' },
+      { status: 503 },
     );
   }
 }
