@@ -100,9 +100,15 @@ import {
 } from "@/lib/services/workspace-metrics";
 import {
   DEFAULT_ROLES,
-  getRolePermissions,
   hasPermission,
 } from "@/lib/permissions/rbac";
+import {
+  hasActionPermissions,
+  resolveActionPermission,
+  type ActionDetails,
+  type BosActionId,
+} from "@/lib/auth/action-permissions";
+import { requestServerActionAuthorization } from "@/lib/auth/action-client";
 import {
   INITIAL_APPROVALS,
   INITIAL_AUDIT_LOGS,
@@ -656,7 +662,7 @@ const INITIAL_SUPPLIERS_WITH_OFFERINGS = INITIAL_SUPPLIERS.map((supplier) => ({
 export function BosProvider({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
   const ui = useUi();
-  const { currentUser, setCurrentUser } = auth;
+  const { currentUser, updateProfileDetails } = auth;
   const { pushToast } = ui;
 
   const [roles, setRoles] = useState<RoleDefinition[]>(DEFAULT_ROLES);
@@ -750,9 +756,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     return hasPermission(currentUser, permission, roles);
   };
 
-  const activePermissions = currentUser
-    ? getRolePermissions(currentUser.roleId, roles)
-    : [];
+  const activePermissions = currentUser?.permissions ?? [];
 
   const loginWithCredentials = async (
     email: string,
@@ -783,7 +787,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
       );
     }
     const result = await auth.logout();
-    if (!result.ok) {
+    if (result.ok === false) {
       pushToast({
         title: "Sign out failed",
         description: "Unable to terminate the current session. Please retry.",
@@ -795,7 +799,8 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const switchTestPersona = (_userId: string) => {
     pushToast({
       title: "Test persona switching disabled",
-      description: "Operator identities must now be authenticated through Supabase.",
+      description:
+        "Operator identities must now be authenticated through Supabase.",
       tone: "warning",
     });
   };
@@ -807,7 +812,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         ...currentUser,
         ...updates,
       };
-      setCurrentUser(updated);
+      updateProfileDetails(updates);
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
       appendAudit(
         "Account",
@@ -825,46 +830,47 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     };
 
   const verifyServerAction = async (
-    requiredPermission: PermissionKey,
-    actionName: string,
+    operation: BosActionId,
+    details: ActionDetails = {},
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!currentUser) {
       return { ok: false, error: "Not authenticated." };
     }
-    if (!can(requiredPermission)) {
-      const msg = `Unauthorized: Your role (${currentUser.roleName}) lacks '${requiredPermission}' permission.`;
+
+    const requirement = resolveActionPermission(operation, details);
+    if (!requirement) {
+      return { ok: false, error: "This operation cannot be authorized." };
+    }
+    if (!hasActionPermissions(requirement, currentUser.permissions ?? [])) {
+      const message = `Unauthorized: Your role (${currentUser.roleName}) lacks permission for this operation.`;
       pushToast({
         title: "Action Restricted",
-        description: msg,
+        description: message,
         tone: "error",
       });
-      return { ok: false, error: msg };
+      return { ok: false, error: message };
     }
-    try {
-      const res = await fetch("/api/bos/action", {
+
+    const result = await requestServerActionAuthorization(() =>
+      fetch("/api/bos/action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actorEmail: currentUser.email,
-          requiredPermission,
-          actionName,
-        }),
+        body: JSON.stringify({ operation, details }),
+      }),
+    );
+    if (result.ok === false) {
+      pushToast({
+        title: "Authorization Verification Failed",
+        description: result.error,
+        tone: "error",
       });
-      if (!res.ok) {
-        const err = await res.json();
-        return {
-          ok: false,
-          error: err.error || "Server authorization rejected.",
-        };
-      }
-    } catch {
-      // Offline or preview fallback still enforces RBAC locally
+      return result;
     }
     return { ok: true };
   };
 
   const createOrder: BosContextValue["createOrder"] = async (input) => {
-    const auth = await verifyServerAction("orders.create", "Create Order");
+    const auth = await verifyServerAction("order.create");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const customer = customers.find((c) => c.id === input.customerId);
@@ -1153,10 +1159,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
   const recordDeliveryArrival: BosContextValue["recordDeliveryArrival"] =
     async (orderId, details) => {
-      const auth = await verifyServerAction(
-        "deliveries.dispatch",
-        "Record Delivery Arrival",
-      );
+      const auth = await verifyServerAction("delivery.record-arrival");
       if (!auth.ok) return { ok: false, message: auth.error! };
 
       const order = currentOrders.current.find(
@@ -1393,10 +1396,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const verifyPOD: BosContextValue["verifyPOD"] = async (podId, options) => {
-    const auth = await verifyServerAction(
-      "orders.approve",
-      "Verify Proof of Delivery",
-    );
+    const auth = await verifyServerAction("pod.verify");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const ledger = podLedgerRef.current;
@@ -1528,10 +1528,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
   const reconcilePODDiscrepancy: BosContextValue["reconcilePODDiscrepancy"] =
     async (podId, resolution) => {
-      const auth = await verifyServerAction(
-        "orders.approve",
-        "Reconcile Delivery Discrepancy",
-      );
+      const auth = await verifyServerAction("pod.reconcile-discrepancy");
       if (!auth.ok) return { ok: false, message: auth.error! };
 
       const { records } = podLedgerRef.current;
@@ -1704,10 +1701,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     };
 
   const rejectPOD: BosContextValue["rejectPOD"] = async (podId, reason) => {
-    const auth = await verifyServerAction(
-      "orders.approve",
-      "Reject Proof of Delivery",
-    );
+    const auth = await verifyServerAction("pod.reject");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const { records } = podLedgerRef.current;
@@ -1771,10 +1765,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     orderId,
     podId,
   ) => {
-    const auth = await verifyServerAction(
-      "finance.record_payment",
-      "Issue Accepted Goods Invoice",
-    );
+    const auth = await verifyServerAction("invoice.issue");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const order = currentOrders.current.find(
@@ -1848,15 +1839,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     orderId,
     nextStatus,
   ) => {
-    const requiredPerm: PermissionKey =
-      nextStatus === "Picking" || nextStatus === "Packed"
-        ? "fulfillment.manage"
-        : "orders.edit";
-
-    const auth = await verifyServerAction(
-      requiredPerm,
-      `Advance Order Status to ${nextStatus}`,
-    );
+    const auth = await verifyServerAction("order.advance-status", {
+      targetStatus: nextStatus,
+    });
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = currentOrders.current.find((o) => o.id === orderId);
@@ -1975,10 +1960,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createProduct: BosContextValue["createProduct"] = async (input) => {
-    const auth = await verifyServerAction(
-      "products.create",
-      "Create Product SKU",
-    );
+    const auth = await verifyServerAction("product.create");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const newProd: ProductRecord = {
@@ -2020,10 +2002,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     productId,
     updates,
   ) => {
-    const auth = await verifyServerAction(
-      "products.edit",
-      "Update Product Details",
-    );
+    const auth = await verifyServerAction("product.update");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = currentProducts.current.find((p) => p.id === productId);
@@ -2095,10 +2074,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     wholesaleKes,
     retailKes,
   ) => {
-    const auth = await verifyServerAction(
-      "products.edit",
-      "Update Product Pricing",
-    );
+    const auth = await verifyServerAction("product.update-pricing");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = currentProducts.current.find((p) => p.id === productId);
@@ -2149,14 +2125,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const recordStockMovement: BosContextValue["recordStockMovement"] = async (
     input,
   ) => {
-    const perm: PermissionKey =
-      input.type === "Transfer"
-        ? "inventory.transfer"
-        : input.type === "Receipt (GRN)"
-          ? "inventory.receive"
-          : "inventory.adjust";
-
-    const auth = await verifyServerAction(perm, `Record Stock ${input.type}`);
+    const auth = await verifyServerAction("inventory.record-movement", {
+      movementType: input.type,
+    });
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const batch = currentStockBatches.current.find(
@@ -2236,10 +2207,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const createPurchaseOrder: BosContextValue["createPurchaseOrder"] = async (
     input,
   ) => {
-    const auth = await verifyServerAction(
-      "procurement.create",
-      "Create Purchase Request / PO",
-    );
+    const auth = await verifyServerAction("procurement.create-order");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const supplier = currentSuppliers.current.find(
@@ -2379,15 +2347,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
       const nextStage =
         target.stage === "Purchase Request" ? "Pending Approval" : "PO Issued";
-      const requiredPerm =
-        nextStage === "PO Issued"
-          ? "procurement.approve"
-          : "procurement.create";
-
-      const auth = await verifyServerAction(
-        requiredPerm,
-        `Advance PO to ${nextStage}`,
-      );
+      const auth = await verifyServerAction("procurement.advance-stage", {
+        targetStage: nextStage,
+      });
       if (!auth.ok) return { ok: false, message: auth.error! };
       if (
         currentProcurementOrders.current.find((po) => po.id === poId)?.stage !==
@@ -2452,10 +2414,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     poId,
     reason,
   ) => {
-    const auth = await verifyServerAction(
-      "procurement.approve",
-      "Close Outstanding Purchase Balance",
-    );
+    const auth = await verifyServerAction("procurement.close-balance");
     if (!auth.ok) return { ok: false, message: auth.error! };
     const target = currentProcurementOrders.current.find(
       (po) => po.id === poId,
@@ -2501,10 +2460,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const createDeliveryRun: BosContextValue["createDeliveryRun"] = async (
     input,
   ) => {
-    const auth = await verifyServerAction(
-      "deliveries.assign",
-      "Plan Delivery Run",
-    );
+    const auth = await verifyServerAction("delivery.plan-run");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const routeZone = input.routeZone.trim();
@@ -2635,10 +2591,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     runId,
     input,
   ) => {
-    const auth = await verifyServerAction(
-      "fulfillment.manage",
-      "Pick Stock for Replacement Delivery",
-    );
+    const auth = await verifyServerAction("delivery.load-replacement");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const run = currentDeliveries.current.find((entry) => entry.id === runId);
@@ -2745,10 +2698,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     runId,
     status,
   ) => {
-    const auth = await verifyServerAction(
-      "deliveries.dispatch",
-      `Update Delivery Run to ${status}`,
-    );
+    const auth = await verifyServerAction("delivery.update-run-status", {
+      status,
+    });
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const run = currentDeliveries.current.find((entry) => entry.id === runId);
@@ -2869,10 +2821,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const recordPayment: BosContextValue["recordPayment"] = async (input) => {
-    const auth = await verifyServerAction(
-      "finance.record_payment",
-      "Record Customer Payment",
-    );
+    const auth = await verifyServerAction("finance.record-customer-payment");
     if (!auth.ok) return { ok: false, message: auth.error! };
     if (input.direction !== "Inbound (Customer AR)") {
       return {
@@ -3020,10 +2969,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const reconcilePayment: BosContextValue["reconcilePayment"] = async (
     paymentId,
   ) => {
-    const auth = await verifyServerAction(
-      "finance.reconcile",
-      "Reconcile Bank / M-Pesa Settlement",
-    );
+    const auth = await verifyServerAction("finance.reconcile-payment");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = payments.find((p) => p.id === paymentId);
@@ -3055,10 +3001,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     decision,
     comment,
   ) => {
-    const auth = await verifyServerAction(
-      "approvals.approve",
-      `${decision} Governance Request`,
-    );
+    const auth = await verifyServerAction("approval.decide", { decision });
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = approvals.find((a) => a.id === approvalId);
@@ -3150,10 +3093,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const inviteInternalMember: BosContextValue["inviteInternalMember"] = async (
     input,
   ) => {
-    const auth = await verifyServerAction(
-      "administration.users.create",
-      "Administrator Member Invitation",
-    );
+    const auth = await verifyServerAction("user.invite");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const exists = users.some(
@@ -3206,10 +3146,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
   const updateUserAccountStatus: BosContextValue["updateUserAccountStatus"] =
     async (userId, status) => {
-      const auth = await verifyServerAction(
-        "administration.users.edit",
-        `Set User Account Status to ${status}`,
-      );
+      const auth = await verifyServerAction("user.update-status", { status });
       if (!auth.ok) return { ok: false, message: auth.error! };
 
       const target = users.find((u) => u.id === userId);
@@ -3240,10 +3177,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     roleId,
     permission,
   ) => {
-    const auth = await verifyServerAction(
-      "administration.roles.manage",
-      "Modify Role Permission Matrix",
-    );
+    const auth = await verifyServerAction("role.update-permissions");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const targetRole = roles.find((r) => r.id === roleId);
@@ -3280,10 +3214,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createCustomer: BosContextValue["createCustomer"] = async (input) => {
-    const auth = await verifyServerAction(
-      "customers.create",
-      "Create Customer Account",
-    );
+    const auth = await verifyServerAction("customer.create");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const newCust: CustomerInstitutionRecord = {
@@ -3335,10 +3266,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createCrmTicket: BosContextValue["createCrmTicket"] = async (input) => {
-    const auth = await verifyServerAction(
-      "crm.manage",
-      "Log CRM Ticket / Follow-up",
-    );
+    const auth = await verifyServerAction("crm.create-ticket");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const ticket: CrmTicketRecord = {
@@ -3374,7 +3302,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const resolveCrmTicket: BosContextValue["resolveCrmTicket"] = async (
     ticketId,
   ) => {
-    const auth = await verifyServerAction("crm.manage", "Resolve CRM Ticket");
+    const auth = await verifyServerAction("crm.resolve-ticket");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = crmTickets.find((t) => t.id === ticketId);
@@ -3404,10 +3332,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const uploadDocumentRecord: BosContextValue["uploadDocumentRecord"] = async (
     input,
   ) => {
-    const auth = await verifyServerAction(
-      "documents.manage",
-      "Upload Operational Document to Supabase Storage",
-    );
+    const auth = await verifyServerAction("document.upload");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const doc: DocumentRecord = {
@@ -3444,10 +3369,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const verifyDocumentRecord: BosContextValue["verifyDocumentRecord"] = async (
     docId,
   ) => {
-    const auth = await verifyServerAction(
-      "documents.manage",
-      "Verify Operational Document",
-    );
+    const auth = await verifyServerAction("document.verify");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = documents.find((d) => d.id === docId);
@@ -3475,10 +3397,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const deleteDocumentRecord: BosContextValue["deleteDocumentRecord"] = async (
     docId,
   ) => {
-    const auth = await verifyServerAction(
-      "documents.manage",
-      "Remove Operational Document",
-    );
+    const auth = await verifyServerAction("document.remove");
     if (!auth.ok) return { ok: false, message: auth.error! };
 
     const target = documents.find((d) => d.id === docId);
@@ -4437,22 +4356,13 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
       const bulk =
         initial.purpose === "Bulk Stock Procurement" &&
         Boolean(initial.lines?.length);
-      const permission: PermissionKey = bulk
-        ? "inventory.receive"
-        : can("procurement.create")
-          ? "procurement.create"
-          : can("procurement.approve")
-            ? "procurement.approve"
-            : "inventory.receive";
-      const auth = await verifyServerAction(
-        permission,
-        bulk ? "Receive Purchase into Stock" : "Record Purchase Collection",
-      );
+      const auth = await verifyServerAction("procurement.confirm-collection", {
+        isBulkReceipt: bulk,
+      });
       if (!auth.ok) return { ok: false, message: auth.error! };
       if (input.settlement) {
         const settlementAuth = await verifyServerAction(
-          "finance.record_payment",
-          "Record Supplier Settlement at Receipt",
+          "finance.record-supplier-settlement",
         );
         if (!settlementAuth.ok)
           return { ok: false, message: settlementAuth.error! };

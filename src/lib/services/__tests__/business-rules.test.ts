@@ -7,6 +7,7 @@ import './supplier-offerings.test';
 import './procurement-rules.test';
 import './workspace-metrics.test';
 import './auth-access.test';
+import './action-authorization.test';
 
 import {
   calculatePODLineQuantities,

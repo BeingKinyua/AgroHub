@@ -13,10 +13,15 @@ export interface AuthLoginResult {
   user?: InternalUser;
 }
 
+export type EditableProfileDetails = Pick<
+  InternalUser,
+  "fullName" | "nickname" | "phone" | "department" | "branch"
+>;
+
 interface AuthContextValue {
   currentUser: InternalUser | null;
   isInitialized: boolean;
-  setCurrentUser: React.Dispatch<React.SetStateAction<InternalUser | null>>;
+  updateProfileDetails: (updates: EditableProfileDetails) => void;
   loginWithCredentials: (email: string, password: string) => Promise<AuthLoginResult>;
   logout: () => Promise<{ ok: boolean; error?: string }>;
 }
@@ -30,36 +35,107 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    let disposed = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshGeneration = 0;
+    const isCurrentRefresh = (generation: number) =>
+      !disposed && generation === refreshGeneration;
 
-    const initialize = async () => {
-      // Password recovery uses a Supabase session, not a BOS operator profile.
-      if (pathname !== "/reset-password") {
-        try {
-          const { data: { user }, error } = await supabase.auth.getUser();
-          if (error) throw error;
-
-          if (user) {
-            const { user: profile } = await fetchInternalUserProfile(supabase, user.id);
-            if (profile?.status === "Active") {
-              if (!cancelled) setCurrentUser(profile);
-            } else {
-              await supabase.auth.signOut();
-            }
-          }
-        } catch {
-          // Remain unauthenticated if session verification fails.
+    const refresh = async (generation: number) => {
+      if (pathname === "/reset-password") {
+        if (isCurrentRefresh(generation)) {
+          setCurrentUser(null);
+          setIsInitialized(true);
         }
+        return;
       }
 
-      if (!cancelled) setIsInitialized(true);
+      try {
+        const {
+          data: { user },
+          error,
+        } = await supabase.auth.getUser();
+        if (error || !user) {
+          if (isCurrentRefresh(generation)) setCurrentUser(null);
+          return;
+        }
+
+        const { user: profile, reason } = await fetchInternalUserProfile(
+          supabase,
+          user.id,
+        );
+        if (profile?.status === "Active") {
+          if (isCurrentRefresh(generation)) setCurrentUser(profile);
+        } else {
+          if (isCurrentRefresh(generation)) setCurrentUser(null);
+          if (reason === "missing-profile" || profile?.status) {
+            await supabase.auth.signOut();
+          }
+        }
+      } catch {
+        if (isCurrentRefresh(generation)) setCurrentUser(null);
+      } finally {
+        if (isCurrentRefresh(generation)) setIsInitialized(true);
+      }
     };
 
-    void initialize();
+    const scheduleRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      const generation = ++refreshGeneration;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
+        void refresh(generation);
+      }, 0);
+    };
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        refreshGeneration++;
+        if (refreshTimer) clearTimeout(refreshTimer);
+        refreshTimer = undefined;
+        setCurrentUser(null);
+        setIsInitialized(true);
+        return;
+      }
+
+      if (pathname === "/reset-password") {
+        if (event === "PASSWORD_RECOVERY") {
+          refreshGeneration++;
+          if (refreshTimer) clearTimeout(refreshTimer);
+          refreshTimer = undefined;
+          setCurrentUser(null);
+          setIsInitialized(true);
+        }
+        return;
+      }
+
+      if (event === "INITIAL_SESSION" || session) {
+        scheduleRefresh();
+      } else {
+        setCurrentUser(null);
+        setIsInitialized(true);
+      }
+    });
+
+    if (pathname === "/reset-password") {
+      setCurrentUser(null);
+      setIsInitialized(true);
+    } else {
+      scheduleRefresh();
+    }
+
     return () => {
-      cancelled = true;
+      disposed = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      subscription.unsubscribe();
     };
   }, [pathname, supabase]);
+
+  const updateProfileDetails = (updates: EditableProfileDetails) => {
+    setCurrentUser((current) => (current ? { ...current, ...updates } : current));
+  };
 
   const loginWithCredentials = async (
     email: string,
@@ -117,7 +193,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ currentUser, isInitialized, setCurrentUser, loginWithCredentials, logout }}
+      value={{
+        currentUser,
+        isInitialized,
+        updateProfileDetails,
+        loginWithCredentials,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -10,5 +10,5 @@ export default async function ProtectedLayout({
   const operator = await getCurrentOperator();
   if (!operator.ok) redirect('/login');
 
-  return <AppShell initialUser={operator.profile}>{children}</AppShell>;
+  return <AppShell>{children}</AppShell>;
 }

@@ -53,7 +53,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useBos } from "@/lib/services/bos-context";
-import { useAuth } from "@/providers/auth-provider";
 import { canAccessDeliveryRun } from "@/lib/services/delivery-workflow";
 import { PermissionKey } from "@/types/domain/bos";
 import { ROUTE_REQUIRED_PERMISSION } from "@/lib/permissions/rbac";
@@ -68,7 +67,6 @@ import {
   Tooltip,
 } from "@/components/ui/primitives";
 import { AnimatedPage } from "@/components/motion/AnimatedPage";
-import type { InternalUser } from "@/types/domain/bos";
 
 interface NavItem {
   label: string;
@@ -116,13 +114,7 @@ const isNavActive = (pathname: string, href: string) =>
   pathname.startsWith(href + "/") ||
   (href === "/finance" && ["/invoices", "/payments"].includes(pathname));
 
-export function AppShell({
-  children,
-  initialUser,
-}: {
-  children: React.ReactNode;
-  initialUser?: InternalUser;
-}) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const {
@@ -152,12 +144,6 @@ export function AppShell({
     markNotificationRead,
     markAllNotificationsRead,
   } = useBos();
-  const { setCurrentUser } = useAuth();
-
-  useEffect(() => {
-    if (initialUser) setCurrentUser(initialUser);
-  }, [initialUser, setCurrentUser]);
-
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);

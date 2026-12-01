@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { hasDatabasePermission } from '@/lib/auth/identity-access';
+import {
+  hasActionPermissions,
+  resolveActionPermission,
+  type ActionDetails,
+} from '@/lib/auth/action-permissions';
 import { getCurrentOperator, getOperatorRoleAccess } from '@/lib/auth/server-identity';
 
 export async function POST(req: NextRequest) {
@@ -13,19 +17,26 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as {
-      requiredPermission?: string;
-      actionName?: string;
-      payload?: Record<string, unknown>;
-    };
+      operation?: string;
+      details?: ActionDetails;
+    } | null;
 
     if (
       !body ||
-      typeof body.actionName !== 'string' ||
-      (body.requiredPermission !== undefined &&
-        typeof body.requiredPermission !== 'string')
+      typeof body.operation !== 'string' ||
+      (body.details !== undefined &&
+        (typeof body.details !== 'object' || body.details === null || Array.isArray(body.details)))
     ) {
       return NextResponse.json(
         { error: 'Invalid server action request payload.' },
+        { status: 400 },
+      );
+    }
+
+    const requirement = resolveActionPermission(body.operation, body.details);
+    if (!requirement) {
+      return NextResponse.json(
+        { error: 'Unknown or invalid operation.' },
         { status: 400 },
       );
     }
@@ -38,13 +49,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (
-      body.requiredPermission &&
-      !hasDatabasePermission(body.requiredPermission, roleAccess.permissions)
-    ) {
+    if (!hasActionPermissions(requirement, roleAccess.permissions)) {
       return NextResponse.json(
         {
-          error: `RBAC Authorization Denied: Missing required permission '${body.requiredPermission}' for action '${body.actionName}'.`,
+          error: `RBAC Authorization Denied: The operator lacks permission for '${body.operation}'.`,
         },
         { status: 403 },
       );
@@ -59,8 +67,7 @@ export async function POST(req: NextRequest) {
         roleName: roleAccess.role.name,
         email: operator.profile.email,
       },
-      actionName: body.actionName,
-      payload: body.payload,
+      operation: body.operation,
     });
   } catch {
     return NextResponse.json(
