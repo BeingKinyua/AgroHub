@@ -3,9 +3,65 @@ import {
   hasActionPermissions,
   resolveActionPermission,
 } from "../../auth/action-permissions";
-import { requestServerActionAuthorization } from "../../auth/action-client";
+import {
+  requestServerActionAuthorization,
+  requestServerOperation,
+} from "../../auth/action-client";
+import {
+  createProductInputSchema,
+  toProductInsert,
+  updateProductInputSchema,
+  toProductUpdate,
+} from "../../features/products/product-payload";
 
 assert.equal(resolveActionPermission("user.invite")?.permissions[0], "administration.users.create");
+assert.equal(
+  resolveActionPermission("invoice.issue")?.permissions[0],
+  "finance.issue_invoice",
+  "issuing an invoice must be separate from recording customer or supplier payments",
+);
+const productInput = {
+  sku: "SKU-1",
+  name: "Kale",
+  category: "Fresh Vegetables",
+  unit: "kilograms" as const,
+  description: "Fresh kale",
+  imageUrl: "",
+  batchTracked: true,
+  expiryTracked: true,
+  reorderPoint: 12,
+  pricing: {
+    retailKes: 140,
+    onlineKes: 135,
+    wholesaleKes: 110,
+    institutionalKes: 100,
+    supplierCostKes: 80,
+  },
+};
+assert.equal(createProductInputSchema.safeParse(productInput).success, true);
+assert.equal(createProductInputSchema.safeParse({ ...productInput, reorderPoint: -1 }).success, false);
+assert.deepEqual(toProductInsert(productInput, "product-id"), {
+  id: "product-id",
+  sku: "SKU-1",
+  name: "Kale",
+  category: "Fresh Vegetables",
+  unit: "kilograms",
+  description: "Fresh kale",
+  image_url: null,
+  batch_tracked: true,
+  expiry_tracked: true,
+  reorder_point: 12,
+  retail_price_kes: 140,
+  online_price_kes: 135,
+  wholesale_price_kes: 110,
+  institutional_price_kes: 100,
+  last_supplier_cost_kes: 80,
+  status: "Active",
+});
+assert.equal(updateProductInputSchema.safeParse({ pricing: { retailKes: -1 } }).success, false);
+assert.deepEqual(toProductUpdate({ pricing: { institutionalKes: 90 } }), {
+  institutional_price_kes: 90,
+});
 assert.equal(
   resolveActionPermission("order.advance-status", { targetStatus: "Picking" })?.permissions[0],
   "fulfillment.manage",
@@ -59,3 +115,14 @@ const approved = await requestServerActionAuthorization(async () =>
   }),
 );
 assert.equal(approved.ok, true);
+
+const savedProduct = await requestServerOperation(
+  async () => new Response(JSON.stringify({ ok: true, productId: "PRD-test" })),
+  (body) => typeof body.productId === "string" ? body.productId : null,
+);
+assert.deepEqual(savedProduct, { ok: true, data: "PRD-test" });
+const malformedProduct = await requestServerOperation(
+  async () => new Response(JSON.stringify({ ok: true })),
+  (body) => typeof body.productId === "string" ? body.productId : null,
+);
+assert.equal(malformedProduct.ok, false);

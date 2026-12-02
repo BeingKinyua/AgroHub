@@ -43,6 +43,7 @@ export const ALL_PERMISSIONS: {
   { key: 'fleet.view', module: 'Fleet', action: 'View', description: 'View vehicles, drivers, and delivery assets' },
   { key: 'fleet.manage', module: 'Fleet', action: 'Edit', description: 'Register, assign, and maintain fleet vehicles and drivers' },
   { key: 'finance.view', module: 'Finance', action: 'View', description: 'View AR, AP, invoices, and financial ledgers' },
+  { key: 'finance.issue_invoice', module: 'Finance', action: 'Create', description: 'Issue invoices for verified deliveries' },
   { key: 'finance.record_payment', module: 'Finance', action: 'Create', description: 'Record customer receipts and supplier payments' },
   { key: 'finance.allocate_payment', module: 'Finance', action: 'Edit', description: 'Allocate payments against open invoices' },
   { key: 'finance.reconcile', module: 'Finance', action: 'Approve', description: 'Reconcile M-Pesa and bank statements' },
@@ -151,7 +152,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     permissions: [
       'dashboard.view','orders.view','orders.approve','customers.view','customers.edit',
       'suppliers.view','products.view','inventory.view','procurement.view','procurement.approve',
-      'finance.view','finance.record_payment','finance.allocate_payment','finance.reconcile',
+      'finance.view','finance.issue_invoice','finance.record_payment','finance.allocate_payment','finance.reconcile',
       'reports.view','reports.export','approvals.view','approvals.approve','documents.view',
       'documents.manage','audit.view',
     ],

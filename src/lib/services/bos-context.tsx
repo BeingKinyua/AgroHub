@@ -108,7 +108,10 @@ import {
   type ActionDetails,
   type BosActionId,
 } from "@/lib/auth/action-permissions";
-import { requestServerActionAuthorization } from "@/lib/auth/action-client";
+import {
+  requestServerActionAuthorization,
+  requestServerOperation,
+} from "@/lib/auth/action-client";
 import {
   INITIAL_APPROVALS,
   INITIAL_AUDIT_LOGS,
@@ -868,6 +871,20 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     }
     return { ok: true };
   };
+
+  const persistProduct = (payload: unknown) =>
+    requestServerOperation(
+      () =>
+        fetch("/api/bos/products", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+      (body) =>
+        typeof body.productId === "string"
+          ? { productId: body.productId }
+          : null,
+    );
 
   const createOrder: BosContextValue["createOrder"] = async (input) => {
     const auth = await verifyServerAction("order.create");
@@ -1960,12 +1977,12 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createProduct: BosContextValue["createProduct"] = async (input) => {
-    const auth = await verifyServerAction("product.create");
-    if (!auth.ok) return { ok: false, message: auth.error! };
+    const persisted = await persistProduct({ operation: "create", product: input });
+    if (persisted.ok === false) return { ok: false, message: persisted.error };
 
     const newProd: ProductRecord = {
       ...input,
-      id: `PRD-00${products.length + 1}`,
+      id: persisted.data.productId,
       status: "Active",
       availableQty: 0,
       reservedQty: 0,
@@ -2002,11 +2019,15 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     productId,
     updates,
   ) => {
-    const auth = await verifyServerAction("product.update");
-    if (!auth.ok) return { ok: false, message: auth.error! };
-
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
+
+    const persisted = await persistProduct({
+      operation: "update",
+      productId,
+      product: updates,
+    });
+    if (persisted.ok === false) return { ok: false, message: persisted.error };
 
     const updatedPricing = updates.pricing
       ? { ...target.pricing, ...updates.pricing }
@@ -2074,11 +2095,17 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     wholesaleKes,
     retailKes,
   ) => {
-    const auth = await verifyServerAction("product.update-pricing");
-    if (!auth.ok) return { ok: false, message: auth.error! };
-
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
+
+    const persisted = await persistProduct({
+      operation: "update",
+      productId,
+      product: {
+        pricing: { institutionalKes, wholesaleKes, retailKes },
+      },
+    });
+    if (persisted.ok === false) return { ok: false, message: persisted.error };
 
     setProducts((prev) =>
       prev.map((p) =>

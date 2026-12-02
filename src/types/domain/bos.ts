@@ -51,6 +51,7 @@ export type PermissionKey =
   | 'fleet.view'
   | 'fleet.manage'
   | 'finance.view'
+  | 'finance.issue_invoice'
   | 'finance.record_payment'
   | 'finance.allocate_payment'
   | 'finance.reconcile'

@@ -2,6 +2,10 @@ export type ActionAuthorizationResult =
   | { ok: true }
   | { ok: false; error: string };
 
+export type ServerOperationResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
 const SERVER_ERROR = "Unable to verify authorization with the server. Please try again.";
 
 export async function requestServerActionAuthorization(
@@ -28,6 +32,33 @@ export async function requestServerActionAuthorization(
     }
 
     return { ok: true };
+  } catch {
+    return { ok: false, error: SERVER_ERROR };
+  }
+}
+
+export async function requestServerOperation<T>(
+  request: () => Promise<Response>,
+  parseData: (body: Record<string, unknown>) => T | null,
+): Promise<ServerOperationResult<T>> {
+  try {
+    const response = await request();
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const error =
+        typeof body === "object" && body !== null && "error" in body &&
+        typeof body.error === "string"
+          ? body.error
+          : SERVER_ERROR;
+      return { ok: false, error };
+    }
+    if (typeof body !== "object" || body === null || !("ok" in body) || body.ok !== true) {
+      return { ok: false, error: SERVER_ERROR };
+    }
+    const data = parseData(body as Record<string, unknown>);
+    return data === null
+      ? { ok: false, error: SERVER_ERROR }
+      : { ok: true, data };
   } catch {
     return { ok: false, error: SERVER_ERROR };
   }

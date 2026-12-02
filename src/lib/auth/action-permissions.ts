@@ -40,7 +40,7 @@ const rules = {
   "pod.verify": all("orders.approve"),
   "pod.reconcile-discrepancy": all("orders.approve"),
   "pod.reject": all("orders.approve"),
-  "invoice.issue": all("finance.record_payment"),
+  "invoice.issue": all("finance.issue_invoice"),
   "order.advance-status": (details: ActionDetails) => {
     if (!orderStatuses.includes(details.targetStatus as (typeof orderStatuses)[number])) {
       return null;
