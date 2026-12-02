@@ -70,16 +70,25 @@ async function loadProductRecords(
   if (ids.length === 0) return [];
 
   const historyRows: unknown[] = [];
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await supabase
-      .from("product_price_history")
-      .select("product_id,price_type,previous_price_kes,new_price_kes,changed_by,changed_at,reason")
-      .in("product_id", ids)
-      .order("changed_at", { ascending: false })
-      .range(offset, offset + 999);
-    if (error) throw error;
-    historyRows.push(...(data ?? []));
-    if ((data ?? []).length < 1000) break;
+  let historyStatus: "available" | "unavailable" = "available";
+  try {
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await supabase
+        .from("product_price_history")
+        .select("product_id,price_type,previous_price_kes,new_price_kes,changed_by,changed_at,reason")
+        .in("product_id", ids)
+        .order("changed_at", { ascending: false })
+        .range(offset, offset + 999);
+      if (error) throw error;
+      historyRows.push(...(data ?? []));
+      if ((data ?? []).length < 1000) break;
+    }
+  } catch (error) {
+    historyStatus = "unavailable";
+    console.warn("Product price history could not be loaded", {
+      productIds: ids,
+      code: typeof error === "object" && error !== null && "code" in error ? error.code : undefined,
+    });
   }
 
   const historyByProduct = new Map<string, unknown[]>();
@@ -89,25 +98,35 @@ async function loadProductRecords(
   }
 
   const stockByProduct = new Map<string, { availableQty: number; reservedQty: number; incomingQty: number }>();
+  let inventoryStatus: "available" | "unavailable" | "restricted" = canViewInventory ? "available" : "restricted";
   if (canViewInventory) {
-    for (let offset = 0; ; offset += 1000) {
-      const { data: batches, error } = await supabase
-        .from("stock_batches")
-        .select("product_id,available_qty,reserved_qty")
-        .in("product_id", ids)
-        .range(offset, offset + 999);
-      if (error) throw error;
-      for (const batch of batches ?? []) {
-        const current = stockByProduct.get(batch.product_id) ?? {
-          availableQty: 0,
-          reservedQty: 0,
-          incomingQty: 0,
-        };
-        current.availableQty += Number(batch.available_qty ?? 0);
-        current.reservedQty += Number(batch.reserved_qty ?? 0);
-        stockByProduct.set(batch.product_id, current);
+    try {
+      for (let offset = 0; ; offset += 1000) {
+        const { data: batches, error } = await supabase
+          .from("stock_batches")
+          .select("product_id,available_qty,reserved_qty")
+          .in("product_id", ids)
+          .range(offset, offset + 999);
+        if (error) throw error;
+        for (const batch of batches ?? []) {
+          const current = stockByProduct.get(batch.product_id) ?? {
+            availableQty: 0,
+            reservedQty: 0,
+            incomingQty: 0,
+          };
+          current.availableQty += Number(batch.available_qty ?? 0);
+          current.reservedQty += Number(batch.reserved_qty ?? 0);
+          stockByProduct.set(batch.product_id, current);
+        }
+        if ((batches ?? []).length < 1000) break;
       }
-      if ((batches ?? []).length < 1000) break;
+    } catch (error) {
+      inventoryStatus = "unavailable";
+      stockByProduct.clear();
+      console.warn("Product inventory could not be loaded", {
+        productIds: ids,
+        code: typeof error === "object" && error !== null && "code" in error ? error.code : undefined,
+      });
     }
   }
 
@@ -117,6 +136,7 @@ async function loadProductRecords(
       row,
       historyByProduct.get(productId) ?? [],
       stockByProduct.get(productId),
+      { priceHistory: historyStatus, inventory: inventoryStatus },
     );
   });
 }

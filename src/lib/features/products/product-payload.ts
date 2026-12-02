@@ -29,7 +29,7 @@ export const productImageReferenceSchema = z.string().max(2048).refine(
   },
   {
     message:
-      "Use an HTTP(S) image URL or a local asset path. Uploaded image previews are not stored yet.",
+      "Use an HTTP(S) image URL or a local asset path.",
   },
 );
 
@@ -137,6 +137,10 @@ export const productRecordSchema = z.object({
     previousPriceKes: z.number().optional(),
     reason: z.string().optional(),
   }).strict()),
+  supplementaryDataStatus: z.object({
+    priceHistory: z.enum(['available', 'unavailable']),
+    inventory: z.enum(['available', 'unavailable', 'restricted']),
+  }).strict().optional(),
 }).strict();
 
 export type CreateProductInput = z.infer<typeof createProductInputSchema>;
@@ -215,6 +219,7 @@ export function mapProductRow(
   rawRow: unknown,
   rawPriceHistory: unknown[] = [],
   stock: { availableQty?: number; reservedQty?: number; incomingQty?: number } = {},
+  supplementaryDataStatus?: ProductRecord['supplementaryDataStatus'],
 ): ProductRecord {
   const row: ProductRow = productRowSchema.parse(rawRow);
   const priceHistory = rawPriceHistory.map((raw) => {
@@ -263,5 +268,6 @@ export function mapProductRow(
       supplierCostKes: row.last_supplier_cost_kes,
     },
     priceHistory,
+    ...(supplementaryDataStatus && { supplementaryDataStatus }),
   };
 }

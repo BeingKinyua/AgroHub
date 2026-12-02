@@ -161,6 +161,10 @@ export interface ProductRecord {
     supplierCostKes: number;
   };
   priceHistory: PriceHistoryEntry[];
+  supplementaryDataStatus?: {
+    priceHistory: 'available' | 'unavailable';
+    inventory: 'available' | 'unavailable' | 'restricted';
+  };
 }
 
 export interface WarehouseRecord {

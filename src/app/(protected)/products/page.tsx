@@ -39,6 +39,7 @@ import {
 import { ProductRecord, UnitOfMeasure } from '@/types/domain/bos';
 import { IMAGE_PATHS } from '@/lib/services/initial-data';
 import { ModuleChart } from '@/components/ui/ModuleChart';
+import { uploadProductImage } from '@/lib/features/products/product-image-upload';
 
 const CATEGORIES = [
   'All',
@@ -79,6 +80,7 @@ export default function ProductsPage() {
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [search, setSearch] = useState('');
   const [view, setView] = useState<CatalogView>('table');
+  const [activeTab, setActiveTab] = useState<'stats' | 'products'>('products');
   const [detailProductId, setDetailProductId] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [lifecycleAction, setLifecycleAction] = useState<LifecycleAction | null>(null);
@@ -119,6 +121,7 @@ export default function ProductsPage() {
   const [editBatchTracked, setEditBatchTracked] = useState(true);
   const [editExpiryTracked, setEditExpiryTracked] = useState(true);
   const [editImageUrl, setEditImageUrl] = useState('');
+  const [editImageFile, setEditImageFile] = useState<File | null>(null);
   const [editInstKes, setEditInstKes] = useState(95);
   const [editWhlKes, setEditWhlKes] = useState(105);
   const [editRetKes, setEditRetKes] = useState(125);
@@ -133,6 +136,7 @@ export default function ProductsPage() {
     useState<ProductRecord['category']>('Fresh Vegetables');
   const [unit, setUnit] = useState<UnitOfMeasure>('kilograms');
   const [uploadedImage, setUploadedImage] = useState<string | null>(null);
+  const [uploadedImageFile, setUploadedImageFile] = useState<File | null>(null);
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<ProductRecord['status']>('Active');
   const [batchTracked, setBatchTracked] = useState(true);
@@ -145,6 +149,7 @@ export default function ProductsPage() {
   const [newCostKes, setNewCostKes] = useState(70);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
+  const [createError, setCreateError] = useState('');
 
   const handleCategoryChange = (newCat: ProductRecord['category']) => {
     setCategory(newCat);
@@ -154,6 +159,8 @@ export default function ProductsPage() {
     setName('');
     setCategory('Fresh Vegetables');
     setUploadedImage(null);
+    setUploadedImageFile(null);
+    setCreateError('');
     setDescription('');
     setStatus('Active');
     setBatchTracked(true);
@@ -280,6 +287,7 @@ export default function ProductsPage() {
     setEditBatchTracked(prod.batchTracked);
     setEditExpiryTracked(prod.expiryTracked);
     setEditImageUrl(prod.imageUrl || '');
+    setEditImageFile(null);
     setEditInstKes(prod.pricing.institutionalKes);
     setEditWhlKes(prod.pricing.wholesaleKes);
     setEditRetKes(prod.pricing.retailKes);
@@ -290,10 +298,6 @@ export default function ProductsPage() {
   const handleSaveEditProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editDetailsProduct || savingEdit) return;
-    if (editImageUrl.startsWith('data:')) {
-      setEditError('Uploaded image previews are not stored yet. Choose an HTTP(S) image URL or keep the current category image.');
-      return;
-    }
     const fallback =
       editCategory === 'Dry Grains & Cereals'
         ? IMAGE_PATHS.dryGrains
@@ -304,13 +308,16 @@ export default function ProductsPage() {
     setSavingEdit(true);
     setEditError('');
     try {
+      const imageUrl = editImageFile
+        ? (await uploadProductImage(editImageFile))
+        : null;
       const res = await updateProduct(editDetailsProduct.id, {
         name: editName.trim(),
         category: editCategory,
         unit: editUnit,
         description: editDescription.trim(),
         status: editStatus,
-        imageUrl: editImageUrl || fallback,
+        imageUrl: imageUrl?.url ?? (editImageUrl.startsWith('data:') ? fallback : editImageUrl || fallback),
         reorderPoint: Number(editReorderPoint),
         batchTracked: editBatchTracked,
         expiryTracked: editExpiryTracked,
@@ -325,7 +332,11 @@ export default function ProductsPage() {
       if (res.ok) {
         setFeedback({ msg: res.message, type: 'success' });
         setEditDetailsProduct(null);
-      } else setEditError(res.message);
+      } else {
+        setEditError(res.message);
+      }
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : 'The product could not be updated.');
     } finally {
       setSavingEdit(false);
     }
@@ -373,6 +384,7 @@ export default function ProductsPage() {
 
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
+      setCreateError('Please correct the validation errors in the product form.');
       setFeedback({
         msg: 'Please correct the validation errors in the product form.',
         type: 'error',
@@ -382,6 +394,7 @@ export default function ProductsPage() {
 
     setFormErrors({});
     setIsSubmitting(true);
+    setCreateError('');
 
     const fallbackImage =
       category === 'Dry Grains & Cereals'
@@ -390,12 +403,16 @@ export default function ProductsPage() {
         ? IMAGE_PATHS.warehouseColdChain
         : IMAGE_PATHS.freshProduce;
 
+    let uploadedPath: string | null = null;
+    try {
+    const storedImage = uploadedImageFile ? await uploadProductImage(uploadedImageFile) : null;
+    uploadedPath = storedImage?.path ?? null;
     const res = await createProduct({
       name: cleanName,
       category,
       unit,
       description: description.trim() || `Grade A ${cleanName} (${unit}) graded for institutional kitchens and B2B off-take.`,
-      imageUrl: uploadedImage?.startsWith('data:') ? fallbackImage : uploadedImage || fallbackImage,
+      imageUrl: storedImage?.url ?? (uploadedImage?.startsWith('data:') ? fallbackImage : uploadedImage || fallbackImage),
       batchTracked,
       expiryTracked,
       reorderPoint: Number(reorderPoint) || 50,
@@ -408,16 +425,23 @@ export default function ProductsPage() {
       },
     });
 
-    setIsSubmitting(false);
     setFeedback({
-      msg: res.ok && uploadedImage?.startsWith('data:')
-        ? `${res.message} The selected image was only a local preview; the category image was saved instead.`
-        : res.message,
+      msg: res.message,
       type: res.ok ? 'success' : 'error',
     });
     if (res.ok) {
       setCreateOpen(false);
       resetNewProductForm();
+    } else {
+      setCreateError(uploadedPath ? `${res.message} The uploaded image was retained because the server may have completed the save.` : res.message);
+    }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The product could not be saved.';
+      const detailedMessage = uploadedPath ? `${message} The uploaded image was retained because the server may have completed the save.` : message;
+      setCreateError(detailedMessage);
+      setFeedback({ msg: detailedMessage, type: 'error' });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -439,7 +463,22 @@ export default function ProductsPage() {
       />
       {productsError && <p role="alert" className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm">Products could not be loaded: {productsError}</p>}
 
-      <section aria-label="Product catalogue overview" className="space-y-4">
+      <div role="tablist" aria-label="Product page sections" className="flex gap-2 border-b border-[var(--border-subtle)]">
+        {(['stats', 'products'] as const).map((tab) => (
+          <button key={tab} type="button" role="tab" id={`products-${tab}-tab`}
+            aria-selected={activeTab === tab} aria-controls={`products-${tab}-panel`}
+            onClick={() => setActiveTab(tab)} className="ui-tab">
+            {tab === 'stats' ? 'Stats' : 'Products'}
+          </button>
+        ))}
+      </div>
+      <section role="tabpanel" id="products-stats-panel" aria-labelledby="products-stats-tab"
+        hidden={activeTab !== 'stats'} aria-label="Product catalogue overview" className="space-y-4">
+        {products.some((product) => product.supplementaryDataStatus && product.supplementaryDataStatus.inventory !== 'available') && (
+          <p role="status" className="rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-sm">
+            Inventory figures are unavailable for some products, so stock-based statistics may be incomplete.
+          </p>
+        )}
         <div className="bento-metrics">
           <KPI label="Active products" value={String(products.filter((product) => product.status === 'Active').length)} />
           <KPI label="Below reorder point" value={String(products.filter((product) => product.status === 'Active' && product.availableQty < product.reorderPoint).length)} tone="warning" />
@@ -449,6 +488,8 @@ export default function ProductsPage() {
         <ModuleChart title="Order value by product category" subtitle="Recorded order line totals · not recognized revenue" data={categoryOrderValue} xKey="category" series={[{ key: 'value', label: 'Order value (KES)' }]} layout="vertical" />
       </section>
 
+      <section role="tabpanel" id="products-products-panel" aria-labelledby="products-products-tab"
+        hidden={activeTab !== 'products'} className="space-y-4">
       <Card padding="p-4" className="space-y-4">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
           <label className="ui-label block space-y-1">
@@ -562,6 +603,7 @@ export default function ProductsPage() {
           ))}
         </ul>
       )}
+      </section>
 
       <Modal
         open={Boolean(detailProduct && !editDetailsProduct && !historyProduct && !sourcingModalProduct && !confirmingDelete)}
@@ -930,6 +972,7 @@ export default function ProductsPage() {
         }}
       >
         <form onSubmit={handleCreateProduct} className="space-y-4">
+          {createError && <p role="alert" className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm">{createError}</p>}
           {/* Section 1: Basic Information */}
           <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-3">
             <div className="text-xs font-semibold text-[var(--text-primary)]">
@@ -1040,14 +1083,16 @@ export default function ProductsPage() {
                 2. Product Image Asset
               </div>
               <span className="ui-meta text-[var(--text-secondary)]">
-                {uploadedImage ? 'Custom file attached' : 'Default category asset active'}
+                {uploadedImageFile ? 'Image will upload to Supabase Storage when saved' : 'Default category asset active'}
               </span>
             </div>
 
             <ImageUploadZone
               label="Primary Product Photograph (JPG, PNG, WebP up to 5MB)"
               value={uploadedImage}
-              onChange={(dataUrl) => setUploadedImage(dataUrl)}
+              onChange={(dataUrl) => { setUploadedImage(dataUrl); if (!dataUrl) setUploadedImageFile(null); }}
+              onImageSelected={(_dataUrl, file) => setUploadedImageFile(file)}
+              onImageRemoved={() => setUploadedImageFile(null)}
               category={category}
               productName={name || 'New SKU'}
             />
@@ -1327,7 +1372,7 @@ export default function ProductsPage() {
               {editImageUrl && (
                 <button
                   type="button"
-                  onClick={() => setEditImageUrl('')}
+                  onClick={() => { setEditImageUrl(''); setEditImageFile(null); }}
                   className="ui-button ui-button-danger"
                 >
                   Remove Custom Image
@@ -1337,7 +1382,9 @@ export default function ProductsPage() {
             <ImageUploadZone
               label="Replace Product Photograph (JPG, PNG, WebP up to 5MB)"
               value={editImageUrl || null}
-              onChange={(dataUrl) => setEditImageUrl(dataUrl || '')}
+              onChange={(dataUrl) => { setEditImageUrl(dataUrl || ''); if (!dataUrl) setEditImageFile(null); }}
+              onImageSelected={(_dataUrl, file) => setEditImageFile(file)}
+              onImageRemoved={() => setEditImageFile(null)}
               category={editCategory}
               productName={editName || 'Product'}
             />
