@@ -8,6 +8,7 @@ import './procurement-rules.test';
 import './workspace-metrics.test';
 import './auth-access.test';
 import './action-authorization.test';
+import '../../features/products/__tests__/product-crud.test';
 
 import {
   calculatePODLineQuantities,

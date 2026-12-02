@@ -54,6 +54,7 @@ const rules = {
   "product.create": all("products.create"),
   "product.update": all("products.edit"),
   "product.update-pricing": all("products.edit"),
+  "product.delete": all("products.delete"),
   "inventory.record-movement": (details: ActionDetails) => {
     if (details.movementType === "Transfer") return all("inventory.transfer");
     if (details.movementType === "Receipt (GRN)") return all("inventory.receive");

@@ -33,6 +33,7 @@ export type PermissionKey =
   | 'products.view'
   | 'products.create'
   | 'products.edit'
+  | 'products.delete'
   | 'inventory.view'
   | 'inventory.receive'
   | 'inventory.adjust'
@@ -110,6 +111,8 @@ export interface PriceHistoryEntry {
   tier: 'Retail' | 'Online' | 'Wholesale' | 'Institutional' | 'Supplier Cost';
   priceKes: number;
   changedBy: string;
+  previousPriceKes?: number;
+  reason?: string;
 }
 
 export type ProductCategory =

@@ -8,7 +8,7 @@ import {
 export const ALL_PERMISSIONS: {
   key: PermissionKey;
   module: string;
-  action: 'View' | 'Create' | 'Edit' | 'Approve' | 'Export';
+  action: 'View' | 'Create' | 'Edit' | 'Delete' | 'Approve' | 'Export';
   description: string;
 }[] = [
   { key: 'dashboard.view', module: 'Dashboard', action: 'View', description: 'Access operational command center' },
@@ -25,6 +25,7 @@ export const ALL_PERMISSIONS: {
   { key: 'products.view', module: 'Products', action: 'View', description: 'View product catalog and pricing tiers' },
   { key: 'products.create', module: 'Products', action: 'Create', description: 'Add new SKUs to the catalog' },
   { key: 'products.edit', module: 'Products', action: 'Edit', description: 'Edit multi-tier product prices and units' },
+  { key: 'products.delete', module: 'Products', action: 'Delete', description: 'Permanently remove unreferenced products' },
   { key: 'inventory.view', module: 'Inventory', action: 'View', description: 'View warehouse stock, FEFO batches, and expiry' },
   { key: 'inventory.receive', module: 'Inventory', action: 'Create', description: 'Receive goods and post stock batches' },
   { key: 'inventory.adjust', module: 'Inventory', action: 'Edit', description: 'Record stock counts, wastage, and adjustments' },

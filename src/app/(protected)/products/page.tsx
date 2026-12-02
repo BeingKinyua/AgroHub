@@ -62,11 +62,13 @@ type LifecycleAction = 'archive' | 'restore' | 'delete';
 export default function ProductsPage() {
   const {
     products,
+    productsLoading,
+    productsError,
     orders,
     can,
     createProduct,
     updateProduct,
-    getNextSku,
+    getProductSkuPreview,
     archiveProduct,
     restoreProduct,
     deleteProduct,
@@ -129,7 +131,6 @@ export default function ProductsPage() {
   const [name, setName] = useState('');
   const [category, setCategory] =
     useState<ProductRecord['category']>('Fresh Vegetables');
-  const [sku, setSku] = useState('AD-VEG-001');
   const [unit, setUnit] = useState<UnitOfMeasure>('kilograms');
   const [uploadedImage, setUploadedImage] = useState<string | null>(null);
   const [description, setDescription] = useState('');
@@ -147,14 +148,11 @@ export default function ProductsPage() {
 
   const handleCategoryChange = (newCat: ProductRecord['category']) => {
     setCategory(newCat);
-    setSku(getNextSku(newCat));
   };
 
   const resetNewProductForm = () => {
     setName('');
-    const generatedSku = getNextSku('Fresh Vegetables');
     setCategory('Fresh Vegetables');
-    setSku(generatedSku);
     setUploadedImage(null);
     setDescription('');
     setStatus('Active');
@@ -292,6 +290,10 @@ export default function ProductsPage() {
   const handleSaveEditProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editDetailsProduct || savingEdit) return;
+    if (editImageUrl.startsWith('data:')) {
+      setEditError('Uploaded image previews are not stored yet. Choose an HTTP(S) image URL or keep the current category image.');
+      return;
+    }
     const fallback =
       editCategory === 'Dry Grains & Cereals'
         ? IMAGE_PATHS.dryGrains
@@ -304,7 +306,6 @@ export default function ProductsPage() {
     try {
       const res = await updateProduct(editDetailsProduct.id, {
         name: editName.trim(),
-        sku: editSku.trim(),
         category: editCategory,
         unit: editUnit,
         description: editDescription.trim(),
@@ -361,17 +362,9 @@ export default function ProductsPage() {
     const errors: { [key: string]: string } = {};
 
     const cleanName = name.trim();
-    const cleanSku = sku.trim().toUpperCase();
-
     if (!cleanName) {
       errors.name = 'Product name is required.';
     }
-    if (!cleanSku) {
-      errors.sku = 'SKU code is required.';
-    } else if (products.some((p) => p.sku.trim().toUpperCase() === cleanSku)) {
-      errors.sku = `SKU "${cleanSku}" is already registered. Please choose a unique SKU.`;
-    }
-
     if (newCostKes <= 0) errors.cost = 'Cost price must be greater than zero.';
     if (newInstKes <= 0) errors.inst = 'Institutional price must be greater than zero.';
     if (newWhlKes <= 0) errors.whl = 'Wholesale price must be greater than zero.';
@@ -399,11 +392,10 @@ export default function ProductsPage() {
 
     const res = await createProduct({
       name: cleanName,
-      sku: cleanSku,
       category,
       unit,
       description: description.trim() || `Grade A ${cleanName} (${unit}) graded for institutional kitchens and B2B off-take.`,
-      imageUrl: uploadedImage || fallbackImage,
+      imageUrl: uploadedImage?.startsWith('data:') ? fallbackImage : uploadedImage || fallbackImage,
       batchTracked,
       expiryTracked,
       reorderPoint: Number(reorderPoint) || 50,
@@ -417,7 +409,12 @@ export default function ProductsPage() {
     });
 
     setIsSubmitting(false);
-    setFeedback({ msg: res.message, type: res.ok ? 'success' : 'error' });
+    setFeedback({
+      msg: res.ok && uploadedImage?.startsWith('data:')
+        ? `${res.message} The selected image was only a local preview; the category image was saved instead.`
+        : res.message,
+      type: res.ok ? 'success' : 'error',
+    });
     if (res.ok) {
       setCreateOpen(false);
       resetNewProductForm();
@@ -440,6 +437,7 @@ export default function ProductsPage() {
         type={feedback?.type}
         onDismiss={() => setFeedback(null)}
       />
+      {productsError && <p role="alert" className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm">Products could not be loaded: {productsError}</p>}
 
       <section aria-label="Product catalogue overview" className="space-y-4">
         <div className="bento-metrics">
@@ -496,9 +494,11 @@ export default function ProductsPage() {
         </div>
       </Card>
 
-      {filteredProducts.length === 0 ? (
+      {productsLoading ? (
+        <Card padding="p-6"><p role="status" className="text-sm">Loading products from the catalog…</p></Card>
+      ) : filteredProducts.length === 0 ? (
         <Card padding="p-6" className="space-y-3">
-          <p className="text-sm">No products match these filters.</p>
+          <p className="text-sm">{productsError ? 'The catalog is unavailable until products can be loaded.' : products.length === 0 ? 'No products are in the catalog yet.' : 'No products match these filters.'}</p>
           {(search || categoryFilter !== 'All' || statusFilter !== 'All') &&
             <button type="button" className={cardButton} onClick={() => { setSearch(''); setCategoryFilter('All'); setStatusFilter('All'); }}>Clear filters</button>}
         </Card>
@@ -630,12 +630,12 @@ export default function ProductsPage() {
                       <Archive size={16} aria-hidden="true" /> {lifecycleAction === 'archive' ? 'Archiving…' : 'Archive'}
                     </button>
                   )}
-                  <button type="button" className="ui-button ui-button-danger" disabled={Boolean(lifecycleAction)}
-                    onClick={() => { setLifecycleError(''); setConfirmingDelete(true); }}>
-                    <Trash2 size={16} aria-hidden="true" /> Delete
-                  </button>
                 </>
               )}
+              {can('products.delete') && <button type="button" className="ui-button ui-button-danger" disabled={Boolean(lifecycleAction)}
+                onClick={() => { setLifecycleError(''); setConfirmingDelete(true); }}>
+                <Trash2 size={16} aria-hidden="true" /> Delete
+              </button>}
             </div>
           </div>
         )}
@@ -649,7 +649,7 @@ export default function ProductsPage() {
         size="sm"
       >
         <div className="space-y-4">
-          <p className="text-sm">Deleting permanently removes this product from the catalogue.</p>
+          <p className="text-sm">If no historical records reference this product, it will be removed. Otherwise, it will be archived to preserve business history.</p>
           {lifecycleError && <p role="alert" className="text-sm text-[var(--status-danger-fg)]">{lifecycleError}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={cardButton} disabled={Boolean(lifecycleAction)}
@@ -983,33 +983,21 @@ export default function ProductsPage() {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label htmlFor="products-unique-sku" className="ui-label block">
-                    Unique SKU Code *
+                    SKU Code (assigned on save)
                   </label>
                   <span className="text-xs text-[var(--status-success-fg)] font-mono">
                     AD-{'{CAT}'}-{'{SEQ}'}
                   </span>
                 </div>
-                <input id="products-unique-sku" aria-invalid={Boolean(formErrors.sku)} aria-describedby="products-unique-sku-help"
+                <input id="products-unique-sku" aria-describedby="products-unique-sku-help"
                   type="text"
-                  required
-                  value={sku}
-                  onChange={(e) => {
-                    setSku(e.target.value);
-                    if (formErrors.sku) setFormErrors((prev) => ({ ...prev, sku: '' }));
-                  }}
-                  placeholder="AD-VEG-001"
-                  className={`ui-field w-full font-mono-tabular uppercase ${
-                    formErrors.sku ? 'border-[var(--status-danger-border)]' : 'border-[var(--border-subtle)]'
-                  }`}
+                  value={getProductSkuPreview(category)}
+                  readOnly
+                  className="ui-field w-full font-mono-tabular uppercase"
                 />
                 <div id="products-unique-sku-help" className="ui-meta mt-1">
-                  Generated sequence is monotonic and non-reusable.
+                  The database assigns the next unique SKU when this product is created.
                 </div>
-                {formErrors.sku && (
-                  <div className="text-xs text-[var(--status-danger-fg)] mt-1">
-                    {formErrors.sku}
-                  </div>
-                )}
               </div>
 
               <div>
@@ -1253,14 +1241,15 @@ export default function ProductsPage() {
               />
             </div>
             <div>
-              <label htmlFor="products-sku-code" className="ui-label block mb-1">SKU Code *</label>
+              <label htmlFor="products-sku-code" className="ui-label block mb-1">SKU Code</label>
               <input id="products-sku-code"
                 type="text"
-                required
                 value={editSku}
-                onChange={(e) => setEditSku(e.target.value)}
+                readOnly
+                aria-describedby="products-sku-edit-help"
                 className="ui-field w-full font-mono-tabular"
               />
+              <p id="products-sku-edit-help" className="mt-1 text-xs text-[var(--text-secondary)]">SKU codes are immutable after creation.</p>
             </div>
           </div>
 

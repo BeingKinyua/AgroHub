@@ -10,6 +10,7 @@ import React, {
 import { useAuth } from "@/providers/auth-provider";
 import { useUi } from "@/providers/ui-provider";
 import type { ThemeMode, ToastItem } from "@/providers/ui-provider";
+import { productRecordSchema } from "@/lib/features/products/product-payload";
 import {
   AccountStatus,
   ApprovalRequestRecord,
@@ -31,7 +32,6 @@ import {
   PermissionKey,
   PODEvidenceRecord,
   PODStatus,
-  PriceHistoryEntry,
   ProcurementOrderRecord,
   ProductRecord,
   PurchaseLineInput,
@@ -192,6 +192,8 @@ interface BosContextValue {
   users: InternalUser[];
   warehouses: WarehouseRecord[];
   products: ProductRecord[];
+  productsLoading: boolean;
+  productsError: string | null;
   stockBatches: StockBatchRecord[];
   stockMovements: StockMovementRecord[];
   customers: CustomerInstitutionRecord[];
@@ -211,7 +213,6 @@ interface BosContextValue {
   drivers: DriverRecord[];
   supplierPayables: SupplierPayableRecord[];
   supplierPayments: SupplierPaymentRecord[];
-  deletedSkus: string[];
 
   // Dashboard Widget Customization
   enabledWidgets: string[];
@@ -288,6 +289,7 @@ interface BosContextValue {
     input: Omit<
       ProductRecord,
       | "id"
+      | "sku"
       | "status"
       | "availableQty"
       | "reservedQty"
@@ -297,7 +299,7 @@ interface BosContextValue {
   ) => Promise<{ ok: boolean; message: string }>;
   updateProduct: (
     productId: string,
-    updates: Partial<Omit<ProductRecord, "id" | "priceHistory">>,
+    updates: Partial<Omit<ProductRecord, "id" | "sku" | "priceHistory">>,
   ) => Promise<{ ok: boolean; message: string }>;
   updateProductPrice: (
     productId: string,
@@ -470,7 +472,7 @@ interface BosContextValue {
   ) => Promise<{ ok: boolean; message: string }>;
 
   // SKU & Product Lifecycle
-  getNextSku: (category: string) => string;
+  getProductSkuPreview: (category: string) => string;
   archiveProduct: (
     productId: string,
   ) => Promise<{ ok: boolean; message: string }>;
@@ -666,13 +668,17 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
   const ui = useUi();
   const { currentUser, updateProfileDetails } = auth;
+  const isDemoMode = process.env.NEXT_PUBLIC_BOS_DEMO_MODE === "true" || ui.demoModeEnabled;
   const { pushToast } = ui;
 
   const [roles, setRoles] = useState<RoleDefinition[]>(DEFAULT_ROLES);
   const [users, setUsers] = useState<InternalUser[]>(INITIAL_USERS);
   const [warehouses] = useState<WarehouseRecord[]>(INITIAL_WAREHOUSES);
   const [products, setProducts, currentProducts] =
-    useBusinessRecords(INITIAL_PRODUCTS);
+    useBusinessRecords(isDemoMode ? INITIAL_PRODUCTS : []);
+  const productMutationQueues = useRef(new Map<string, Promise<unknown>>());
+  const [productsLoading, setProductsLoading] = useState(!isDemoMode);
+  const [productsError, setProductsError] = useState<string | null>(null);
   const [stockBatches, setStockBatches, currentStockBatches] =
     useBusinessRecords(INITIAL_STOCK_BATCHES);
   const [stockMovements, setStockMovements] = useState<StockMovementRecord[]>(
@@ -728,7 +734,6 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     useBusinessRecords(INITIAL_SUPPLIER_PAYABLES);
   const [supplierPayments, setSupplierPayments, currentSupplierPayments] =
     useBusinessRecords(INITIAL_SUPPLIER_PAYMENTS);
-  const [deletedSkus, setDeletedSkus] = useState<string[]>([]);
   const appendAudit = (
     module: string,
     entity: string,
@@ -758,6 +763,64 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const can = (permission: PermissionKey): boolean => {
     return hasPermission(currentUser, permission, roles);
   };
+
+  useEffect(() => {
+    if (isDemoMode) {
+      setProducts(() => INITIAL_PRODUCTS);
+      setProductsLoading(false);
+      setProductsError(null);
+      return;
+    }
+    if (!auth.isInitialized) return;
+    if (!currentUser) {
+      setProducts(() => []);
+      setProductsLoading(false);
+      setProductsError(null);
+      return;
+    }
+
+    let active = true;
+    setProducts(() => []);
+    setProductsLoading(true);
+    setProductsError(null);
+    void (async () => {
+      const records: ProductRecord[] = [];
+      let page = 1;
+      let totalPages = 1;
+      do {
+        const response = await fetch(`/api/bos/products?page=${page}&pageSize=100`);
+        const body: unknown = await response.json().catch(() => null);
+        if (!response.ok) {
+          const error = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+            ? body.error
+            : "Unable to load products.";
+          throw new Error(error);
+        }
+        if (typeof body !== "object" || body === null || !("products" in body) || !Array.isArray(body.products)) {
+          throw new Error("The product response was invalid.");
+        }
+        records.push(...body.products.map((record) => productRecordSchema.parse(record)));
+        if ("pagination" in body && typeof body.pagination === "object" && body.pagination !== null && "totalPages" in body.pagination && typeof body.pagination.totalPages === "number") {
+          totalPages = Math.max(1, body.pagination.totalPages);
+        }
+        page += 1;
+      } while (page <= totalPages);
+      return records;
+    })()
+      .then((records) => {
+        if (active) setProducts(() => records);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProducts(() => []);
+          setProductsError(error instanceof Error ? error.message : "Unable to load products.");
+        }
+      })
+      .finally(() => {
+        if (active) setProductsLoading(false);
+      });
+    return () => { active = false; };
+  }, [auth.isInitialized, currentUser?.id, isDemoMode]);
 
   const activePermissions = currentUser?.permissions ?? [];
 
@@ -872,19 +935,34 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const persistProduct = (payload: unknown) =>
-    requestServerOperation(
+  const queueProductMutation = <T,>(productId: string, operation: () => Promise<T>): Promise<T> => {
+    const previous = productMutationQueues.current.get(productId) ?? Promise.resolve();
+    const next = previous.then(operation, operation);
+    const settled = next.then(() => undefined, () => undefined);
+    productMutationQueues.current.set(productId, settled);
+    void settled.then(() => {
+      if (productMutationQueues.current.get(productId) === settled) {
+        productMutationQueues.current.delete(productId);
+      }
+    });
+    return next;
+  };
+
+  const persistProduct = (operation: "create" | "update", payload: unknown, productId?: string) => {
+    const persist = () => requestServerOperation(
       () =>
-        fetch("/api/bos/products", {
-          method: "POST",
+        fetch(operation === "create" ? "/api/bos/products" : `/api/bos/products?id=${encodeURIComponent(productId ?? "")}`, {
+          method: operation === "create" ? "POST" : "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }),
-      (body) =>
-        typeof body.productId === "string"
-          ? { productId: body.productId }
-          : null,
+      (body) => {
+        const parsed = productRecordSchema.safeParse(body.product);
+        return parsed.success ? parsed.data : null;
+      },
     );
+    return operation === "create" ? persist() : queueProductMutation(productId ?? "", persist);
+  };
 
   const createOrder: BosContextValue["createOrder"] = async (input) => {
     const auth = await verifyServerAction("order.create");
@@ -1977,25 +2055,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createProduct: BosContextValue["createProduct"] = async (input) => {
-    const persisted = await persistProduct({ operation: "create", product: input });
+    const persisted = await persistProduct("create", input);
     if (persisted.ok === false) return { ok: false, message: persisted.error };
-
-    const newProd: ProductRecord = {
-      ...input,
-      id: persisted.data.productId,
-      status: "Active",
-      availableQty: 0,
-      reservedQty: 0,
-      incomingQty: 0,
-      priceHistory: [
-        {
-          date: "2026-10-01",
-          tier: "Institutional",
-          priceKes: input.pricing.institutionalKes,
-          changedBy: currentUser?.fullName || "System",
-        },
-      ],
-    };
+    const newProd = persisted.data;
 
     setProducts((prev) => [newProd, ...prev]);
     appendAudit(
@@ -2022,57 +2084,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
 
-    const persisted = await persistProduct({
-      operation: "update",
-      productId,
-      product: updates,
-    });
+    const persisted = await persistProduct("update", updates, productId);
     if (persisted.ok === false) return { ok: false, message: persisted.error };
-
-    const updatedPricing = updates.pricing
-      ? { ...target.pricing, ...updates.pricing }
-      : target.pricing;
-
-    // Check if supplier cost or institutional pricing changed to record price history
-    const historyEntriesToAdd: PriceHistoryEntry[] = [];
-    const today = new Date().toISOString().split("T")[0];
-    const changedByName = currentUser?.fullName || "Procurement Specialist";
-
-    if (
-      updates.pricing?.supplierCostKes !== undefined &&
-      updates.pricing.supplierCostKes !== target.pricing.supplierCostKes
-    ) {
-      historyEntriesToAdd.push({
-        date: today,
-        tier: "Supplier Cost",
-        priceKes: updates.pricing.supplierCostKes,
-        changedBy: changedByName,
-      });
-    }
-
-    if (
-      updates.pricing?.institutionalKes !== undefined &&
-      updates.pricing.institutionalKes !== target.pricing.institutionalKes
-    ) {
-      historyEntriesToAdd.push({
-        date: today,
-        tier: "Institutional",
-        priceKes: updates.pricing.institutionalKes,
-        changedBy: changedByName,
-      });
-    }
-
-    const newHistory =
-      historyEntriesToAdd.length > 0
-        ? [...historyEntriesToAdd, ...target.priceHistory]
-        : target.priceHistory;
-
-    const updated: ProductRecord = {
-      ...target,
-      ...updates,
-      pricing: updatedPricing,
-      priceHistory: newHistory,
-    };
+    const updated = persisted.data;
 
     setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
 
@@ -2098,39 +2112,11 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
 
-    const persisted = await persistProduct({
-      operation: "update",
-      productId,
-      product: {
-        pricing: { institutionalKes, wholesaleKes, retailKes },
-      },
-    });
+    const persisted = await persistProduct("update", {
+      pricing: { institutionalKes, wholesaleKes, retailKes },
+    }, productId);
     if (persisted.ok === false) return { ok: false, message: persisted.error };
-
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === productId
-          ? {
-              ...p,
-              pricing: {
-                ...p.pricing,
-                institutionalKes,
-                wholesaleKes,
-                retailKes,
-              },
-              priceHistory: [
-                {
-                  date: "2026-10-01",
-                  tier: "Institutional",
-                  priceKes: institutionalKes,
-                  changedBy: currentUser?.fullName || "Operator",
-                },
-                ...p.priceHistory,
-              ],
-            }
-          : p,
-      ),
-    );
+    setProducts((prev) => prev.map((p) => p.id === productId ? persisted.data : p));
 
     appendAudit(
       "Products",
@@ -4011,36 +3997,15 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     };
 
   // SKU Auto-Sequence Generator strictly formatted AD-{CAT}-{SEQ}
-  const getNextSku: BosContextValue["getNextSku"] = (category: string) => {
+  const getProductSkuPreview: BosContextValue["getProductSkuPreview"] = (category: string) => {
     const categoryMap: Record<string, string> = {
-      Vegetables: "VEG",
-      Fruits: "FRU",
-      "Cereals & Pulses": "CER",
-      "Tubers & Roots": "TUB",
-      "Dairy & Eggs": "DAI",
-      "Herbs & Spices": "HRB",
+      "Fresh Vegetables": "VEG", Vegetables: "VEG", "Fruits & Orchard": "FRU", Fruits: "FRU",
+      "Dry Grains & Cereals": "CER", "Cereals & Grains": "CER", "Legumes & Pulses": "CER",
+      "Root & Tubers": "TUB", "Tubers & Roots": "TUB", "Dairy & Cold Chain": "DAI",
+      "Dairy & Eggs": "DAI", "Herbs & Greens": "HRB", "Herbs & Spices": "HRB",
     };
-    const prefix = categoryMap[category] || category.slice(0, 3).toUpperCase();
-    const regex = new RegExp(`^AD-${prefix}-(\\d+)$`);
-
-    let maxSeq = 0;
-    products.forEach((p) => {
-      const match = p.sku.match(regex);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxSeq) maxSeq = num;
-      }
-    });
-    deletedSkus.forEach((sku) => {
-      const match = sku.match(regex);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxSeq) maxSeq = num;
-      }
-    });
-
-    const nextSeq = maxSeq + 1;
-    return `AD-${prefix}-${String(nextSeq).padStart(3, "0")}`;
+    const code = categoryMap[category] ?? category.replace(/[^a-z0-9]/gi, "").slice(0, 3).toUpperCase().padEnd(3, "X");
+    return `AD-${code}-###`;
   };
 
   const archiveProduct: BosContextValue["archiveProduct"] = async (
@@ -4059,12 +4024,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
 
-    const now = new Date().toISOString();
-    const updated: ProductRecord = {
-      ...target,
-      status: "Archived",
-      archivedAt: now,
-    };
+    const saved = await persistProduct("update", { status: "Archived" }, productId);
+    if (saved.ok === false) return { ok: false, message: saved.error };
+    const updated = saved.data;
     setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
     appendAudit(
       "Products",
@@ -4100,11 +4062,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
 
-    const updated: ProductRecord = {
-      ...target,
-      status: "Active",
-      archivedAt: undefined,
-    };
+    const saved = await persistProduct("update", { status: "Active" }, productId);
+    if (saved.ok === false) return { ok: false, message: saved.error };
+    const updated = saved.data;
     setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
     appendAudit(
       "Products",
@@ -4125,9 +4085,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteProduct: BosContextValue["deleteProduct"] = async (productId) => {
-    if (!can("products.edit")) {
+    if (!can("products.delete")) {
       const msg =
-        "Access Denied: Your role lacks permission (products.edit) to delete products.";
+        "Access Denied: Your role lacks permission (products.delete) to delete products.";
       pushToast({
         title: "Authorization Required",
         description: msg,
@@ -4138,56 +4098,32 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     const target = currentProducts.current.find((p) => p.id === productId);
     if (!target) return { ok: false, message: "Product not found." };
 
-    // Strict dependency check
-    const hasOrderRefs = currentOrders.current.some((o) =>
-      o.items?.some((i) => i.productId === productId || i.sku === target.sku),
-    );
-    const hasStockRefs = currentStockBatches.current.some(
-      (b) => b.productId === productId || b.sku === target.sku,
-    );
-    const hasProcurementRefs = currentProcurementOrders.current.some((p) =>
-      p.lines?.some((l) => l.productId === productId || l.sku === target.sku),
-    );
-
-    const hasSupplierRefs = suppliers.some((supplier) =>
-      [
-        ...supplier.suppliedProducts,
-        ...(supplier.retiredSuppliedProducts ?? []),
-      ].some((offering) => offering.productId === productId),
-    );
-    if (hasOrderRefs || hasStockRefs || hasProcurementRefs || hasSupplierRefs) {
-      const reason = [
-        hasOrderRefs ? "historical customer orders" : "",
-        hasStockRefs ? "warehouse stock batches" : "",
-        hasProcurementRefs ? "procurement purchase orders" : "",
-        hasSupplierRefs ? "supplier offerings" : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
-      const msg = `Cannot permanently delete product: SKU ${target.sku} is referenced in ${reason}. Please Archive the product instead to maintain audit integrity.`;
-      pushToast({
-        title: "Deletion Prohibited",
-        description: msg,
-        tone: "error",
-      });
-      return { ok: false, message: msg };
-    }
-
-    setDeletedSkus((prev) => [...prev, target.sku]);
-    setProducts((prev) => prev.filter((p) => p.id !== productId));
+    const persisted = await queueProductMutation(productId, () => requestServerOperation(
+        () => fetch(`/api/bos/products?id=${encodeURIComponent(productId)}`, { method: "DELETE" }),
+        (body) => {
+          const deleted = body.deleted === true;
+          const product = productRecordSchema.safeParse(body.product);
+          return deleted || product.success
+            ? { deleted, product: product.success ? product.data : null, message: typeof body.message === "string" ? body.message : "Product deleted successfully." }
+            : null;
+        },
+      ));
+    if (persisted.ok === false) return { ok: false, message: persisted.error };
+    if (persisted.data.deleted) setProducts((prev) => prev.filter((p) => p.id !== productId));
+    else if (persisted.data.product) setProducts((prev) => prev.map((p) => p.id === productId ? persisted.data.product! : p));
     appendAudit(
       "Products",
       `${target.sku} (${target.name})`,
-      "Permanently Deleted Product SKU",
+      persisted.data.deleted ? "Permanently Deleted Product SKU" : "Archived Referenced Product SKU",
       target.status,
-      "Deleted",
+      persisted.data.deleted ? "Deleted" : "Archived",
     );
     pushToast({
-      title: "Product Deleted",
-      description: `${target.name} (${target.sku}) was permanently removed from the catalog.`,
+      title: persisted.data.deleted ? "Product Deleted" : "Product Archived",
+      description: persisted.data.message,
       tone: "info",
     });
-    return { ok: true, message: "Product deleted successfully." };
+    return { ok: true, message: persisted.data.message };
   };
 
   const archiveSupplier: BosContextValue["archiveSupplier"] = async (
@@ -5075,6 +5011,8 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         users,
         warehouses,
         products,
+        productsLoading,
+        productsError,
         stockBatches,
         stockMovements,
         customers,
@@ -5094,7 +5032,6 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         drivers,
         supplierPayables,
         supplierPayments,
-        deletedSkus,
         enabledWidgets: ui.enabledWidgets,
         toggleDashboardWidget: ui.toggleDashboardWidget,
         moveDashboardWidget: ui.moveDashboardWidget,
@@ -5143,7 +5080,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         addSupplierDocument,
         verifySupplierDocument,
         evaluateSupplierPerformance,
-        getNextSku,
+        getProductSkuPreview,
         archiveProduct,
         restoreProduct,
         deleteProduct,

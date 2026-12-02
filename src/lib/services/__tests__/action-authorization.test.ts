@@ -21,7 +21,6 @@ assert.equal(
   "issuing an invoice must be separate from recording customer or supplier payments",
 );
 const productInput = {
-  sku: "SKU-1",
   name: "Kale",
   category: "Fresh Vegetables",
   unit: "kilograms" as const,
@@ -42,7 +41,6 @@ assert.equal(createProductInputSchema.safeParse(productInput).success, true);
 assert.equal(createProductInputSchema.safeParse({ ...productInput, reorderPoint: -1 }).success, false);
 assert.deepEqual(toProductInsert(productInput, "product-id"), {
   id: "product-id",
-  sku: "SKU-1",
   name: "Kale",
   category: "Fresh Vegetables",
   unit: "kilograms",
