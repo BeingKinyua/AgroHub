@@ -3,12 +3,24 @@ import { authorizeServerOperation } from "@/lib/auth/authorize-server-operation"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { inviteUserSchema } from "@/lib/features/users/user-payload";
 import { loadInternalUsers } from "@/lib/features/users/user-service";
-import { sendInvitationEmail } from "@/lib/email/invitations";
+import { sendInvitationEmail, InvitationEmailDeliveryError } from "@/lib/email/invitations";
 
-function safeErrorCode(error: unknown) {
-  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
-  const code = String(error.code);
-  return /^[a-z0-9_-]{1,64}$/i.test(code) ? code : undefined;
+function safeErrorDetails(error: unknown) {
+  if (typeof error !== "object" || error === null) return {};
+  const read = (key: string) => key in error ? (error as Record<string, unknown>)[key] : undefined;
+  const code = read("code");
+  const message = read("message");
+  const details = read("details");
+  const hint = read("hint");
+  const status = read("statusCode") ?? read("status");
+  return {
+    ...(typeof code === "string" && /^[a-z0-9_-]{1,64}$/i.test(code) ? { code } : {}),
+    ...(typeof status === "number" ? { httpStatus: status } : {}),
+    ...(typeof message === "string" ? { message: message.slice(0, 500) } : {}),
+    ...(typeof details === "string" ? { details: details.slice(0, 500) } : {}),
+    ...(typeof hint === "string" ? { hint: hint.slice(0, 300) } : {}),
+    ...(error instanceof InvitationEmailDeliveryError ? error.toDiagnostic() : {}),
+  };
 }
 
 function getInvitationCallback() {
@@ -21,6 +33,26 @@ function getInvitationCallback() {
   return new URL("/auth/callback?next=%2Fcomplete-invitation", baseUrl).toString();
 }
 
+function invitationFailureMessage(stage: string, error: unknown, requestId: string) {
+  if (stage === "email_delivery") {
+    const status = error instanceof InvitationEmailDeliveryError ? error.httpStatus : undefined;
+    if (status === 401 || status === 403) {
+      return `The email provider rejected the API key or sender address. Verify RESEND_API_KEY and that RESEND_FROM_EMAIL uses a verified sender/domain. Reference: ${requestId}.`;
+    }
+    if (status === 429) {
+      return `The email provider rate limit was reached. Wait a little before retrying. Reference: ${requestId}.`;
+    }
+    return `Supabase prepared the invitation, but the email provider could not send it. Check the Resend configuration and server log using reference ${requestId}.`;
+  }
+  if (stage === "profile_persistence") {
+    return `The invitation email was sent, but the operator profile could not be saved. Do not resend yet; ask an administrator to reconcile this invitation. Reference: ${requestId}.`;
+  }
+  if (stage === "auth_link_generation") {
+    return `The invitation link could not be generated. Check the local Supabase Auth configuration. Reference: ${requestId}.`;
+  }
+  return `The invitation could not be completed. Check the server log using reference ${requestId}.`;
+}
+
 export async function GET() {
   const authorization = await authorizeServerOperation("administration.users.view");
   if (authorization.ok === false) {
@@ -31,7 +63,7 @@ export async function GET() {
     const users = await loadInternalUsers(createSupabaseAdminClient());
     return NextResponse.json({ ok: true, users });
   } catch (error) {
-    console.error("[bos.users] directory_load_failed", { code: safeErrorCode(error) });
+    console.error("[bos.users] directory_load_failed", safeErrorDetails(error));
     return NextResponse.json({ ok: false, error: "Unable to load the internal user directory." }, { status: 503 });
   }
 }
@@ -63,18 +95,19 @@ export async function POST(request: NextRequest) {
   const requestId = crypto.randomUUID();
   let authUserId: string | undefined;
   let emailSent = false;
-
-  const { data: role, error: roleError } = await admin
-    .from("roles").select("id,name").eq("id", roleId).maybeSingle();
-  if (roleError) {
-    console.error("[bos.users] role_lookup_failed", { requestId, code: safeErrorCode(roleError) });
-    return NextResponse.json({ ok: false, error: "Unable to verify the selected role." }, { status: 503 });
-  }
-  if (!role) {
-    return NextResponse.json({ ok: false, error: "Select a valid internal role." }, { status: 400 });
-  }
+  let stage = "existing_user_lookup";
 
   try {
+    const { data: role, error: roleError } = await admin
+      .from("roles").select("id,name").eq("id", roleId).maybeSingle();
+    if (roleError) {
+      stage = "role_lookup";
+      throw roleError;
+    }
+    if (!role) {
+      return NextResponse.json({ ok: false, error: "Select a valid internal role." }, { status: 400 });
+    }
+
     const { data: existing, error: lookupError } = await admin
       .from("users").select("id").eq("email", email).maybeSingle();
     if (lookupError) throw lookupError;
@@ -82,6 +115,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: "An internal operator with this email already exists." }, { status: 409 });
     }
 
+    stage = "auth_link_generation";
     const { data: generated, error: authError } = await admin.auth.admin.generateLink({
       type: "invite",
       email,
@@ -91,11 +125,11 @@ export async function POST(request: NextRequest) {
       },
     });
     if (authError || !generated?.user?.id || !generated.properties?.action_link) {
-      console.error("[bos.users] invite_auth_provision_failed", { requestId, code: safeErrorCode(authError) });
-      return NextResponse.json({ ok: false, error: "Unable to create the Supabase invitation." }, { status: 503 });
+      throw authError ?? new Error("Supabase did not return a complete invitation link.");
     }
     authUserId = generated.user.id;
 
+    stage = "email_delivery";
     await sendInvitationEmail({
       email,
       fullName,
@@ -103,12 +137,13 @@ export async function POST(request: NextRequest) {
     });
     emailSent = true;
 
+    stage = "profile_persistence";
     const { error: profileError } = await admin.rpc("create_internal_user_profile", {
       p_actor_id: authorization.operator.profile.id,
       p_user_id: authUserId,
       p_email: email,
       p_full_name: fullName,
-      p_nickname: nickname?.trim() || fullName.trim().split(/\s+/)[0],
+      p_nickname: nickname?.trim() || fullName.trim().split(/\\s+/)[0],
       p_role_id: roleId,
       p_department: department,
       p_branch: branch,
@@ -123,7 +158,7 @@ export async function POST(request: NextRequest) {
         id: authUserId,
         email,
         fullName,
-        nickname: nickname?.trim() || fullName.trim().split(/\s+/)[0],
+        nickname: nickname?.trim() || fullName.trim().split(/\\s+/)[0],
         roleId,
         roleName: role.name,
         status: "Invited",
@@ -136,24 +171,32 @@ export async function POST(request: NextRequest) {
       userId: authUserId,
       invitationSent: true,
       message: "Invitation email sent.",
+      requestId,
     }, { status: 201 });
   } catch (error) {
     console.error("[bos.users] invite_failed", {
       requestId,
-      stage: emailSent ? "profile_persistence" : "invitation_delivery",
+      stage,
       emailSent,
-      code: safeErrorCode(error),
+      ...safeErrorDetails(error),
+      ...(authUserId ? { authUserId } : {}),
     });
-    if (authUserId) {
+
+    // Only compensate before delivery. Once the email is sent, deleting the Auth
+    // user would invalidate the link already received by the employee.
+    if (authUserId && !emailSent) {
       const { error: cleanupError } = await admin.auth.admin.deleteUser(authUserId);
       if (cleanupError) {
         console.error("[bos.users] invite_compensation_failed", {
           requestId,
           stage: "auth_user_cleanup",
-          code: safeErrorCode(cleanupError),
+          ...safeErrorDetails(cleanupError),
         });
       }
     }
-    return NextResponse.json({ ok: false, error: "The invitation could not be completed. Please retry after checking the directory." }, { status: 503 });
+
+    const message = invitationFailureMessage(stage, error, requestId);
+    const status = stage === "profile_persistence" ? 500 : 503;
+    return NextResponse.json({ ok: false, error: message, requestId, stage }, { status });
   }
 }
