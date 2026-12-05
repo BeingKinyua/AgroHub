@@ -124,10 +124,10 @@ export async function POST(request: NextRequest) {
         data: { full_name: fullName },
       },
     });
-    if (authError || !generated?.user?.id || !generated.properties?.action_link) {
+    if (generated?.user?.id) authUserId = generated.user.id;
+    if (authError || !authUserId || !generated.properties?.action_link) {
       throw authError ?? new Error("Supabase did not return a complete invitation link.");
     }
-    authUserId = generated.user.id;
 
     stage = "email_delivery";
     await sendInvitationEmail({
@@ -185,8 +185,16 @@ export async function POST(request: NextRequest) {
     // Only compensate before delivery. Once the email is sent, deleting the Auth
     // user would invalidate the link already received by the employee.
     if (authUserId && !emailSent) {
-      const { error: cleanupError } = await admin.auth.admin.deleteUser(authUserId);
-      if (cleanupError) {
+      try {
+        const { error: cleanupError } = await admin.auth.admin.deleteUser(authUserId);
+        if (cleanupError) {
+          console.error("[bos.users] invite_compensation_failed", {
+            requestId,
+            stage: "auth_user_cleanup",
+            ...safeErrorDetails(cleanupError),
+          });
+        }
+      } catch (cleanupError) {
         console.error("[bos.users] invite_compensation_failed", {
           requestId,
           stage: "auth_user_cleanup",
