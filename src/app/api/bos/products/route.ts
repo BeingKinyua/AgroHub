@@ -56,10 +56,34 @@ function databaseError(error: { code?: string } | null, fallback: string) {
   return NextResponse.json({ ok: false, error: fallback }, { status: 500 });
 }
 
+function logProductDiagnostic(
+  operation: "GET" | "POST" | "PATCH" | "DELETE",
+  stage: string,
+  productIds: string[],
+  error: unknown,
+  writeCommitted = false,
+) {
+  const details = typeof error === "object" && error !== null
+    ? error as { code?: unknown; message?: unknown; name?: unknown }
+    : {};
+  console.error("Product operation diagnostic", {
+    operation,
+    stage,
+    productIds,
+    writeCommitted,
+    errorName: typeof details.name === "string" ? details.name : undefined,
+    databaseCode: typeof details.code === "string" ? details.code : undefined,
+    diagnosticMessage: typeof details.message === "string"
+      ? details.message.replace(/[\r\n\t]/g, " ").slice(0, 300)
+      : "Unknown product operation error.",
+  });
+}
+
 async function loadProductRecords(
   supabase: Awaited<ReturnType<typeof import("@/lib/supabase/server").createSupabaseServerClient>>,
   rows: unknown[],
   canViewInventory: boolean,
+  operation: "GET" | "POST" | "PATCH" | "DELETE",
 ) {
   const ids = rows.map((row) => {
     if (typeof row !== "object" || row === null || !("id" in row) || typeof row.id !== "string") {
@@ -85,10 +109,7 @@ async function loadProductRecords(
     }
   } catch (error) {
     historyStatus = "unavailable";
-    console.warn("Product price history could not be loaded", {
-      productIds: ids,
-      code: typeof error === "object" && error !== null && "code" in error ? error.code : undefined,
-    });
+    logProductDiagnostic(operation, "product_price_history_query", ids, error);
   }
 
   const historyByProduct = new Map<string, unknown[]>();
@@ -123,21 +144,23 @@ async function loadProductRecords(
     } catch (error) {
       inventoryStatus = "unavailable";
       stockByProduct.clear();
-      console.warn("Product inventory could not be loaded", {
-        productIds: ids,
-        code: typeof error === "object" && error !== null && "code" in error ? error.code : undefined,
-      });
+      logProductDiagnostic(operation, "stock_batches_query", ids, error);
     }
   }
 
   return rows.map((row) => {
     const productId = (row as { id: string }).id;
-    return mapProductRow(
-      row,
-      historyByProduct.get(productId) ?? [],
-      stockByProduct.get(productId),
-      { priceHistory: historyStatus, inventory: inventoryStatus },
-    );
+    try {
+      return mapProductRow(
+        row,
+        historyByProduct.get(productId) ?? [],
+        stockByProduct.get(productId),
+        { priceHistory: historyStatus, inventory: inventoryStatus },
+      );
+    } catch (error) {
+      logProductDiagnostic(operation, "product_record_mapping", [productId], error);
+      throw error;
+    }
   });
 }
 
@@ -175,6 +198,7 @@ export async function GET(request: NextRequest) {
         authorization.supabase,
         [data],
         authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+        "GET",
       );
       return NextResponse.json({ ok: true, product }, { headers: { "Cache-Control": "no-store" } });
     }
@@ -201,6 +225,7 @@ export async function GET(request: NextRequest) {
       authorization.supabase,
       data ?? [],
       authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+      "GET",
     );
     return NextResponse.json(
       {
@@ -215,7 +240,8 @@ export async function GET(request: NextRequest) {
       },
       { headers: { "Cache-Control": "no-store" } },
     );
-  } catch {
+  } catch (error) {
+    logProductDiagnostic("GET", "product_collection_hydration", query.id ? [query.id] : [], error);
     return NextResponse.json(
       { ok: false, error: "Unable to map the product data returned by the database." },
       { status: 503 },
@@ -253,11 +279,19 @@ export async function POST(request: NextRequest) {
       authorization.supabase,
       [data],
       authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+      "POST",
     );
     return NextResponse.json({ ok: true, product }, { status: 201 });
-  } catch {
+  } catch (error) {
+    logProductDiagnostic("POST", "post_insert_hydration", [data.id], error, true);
     return NextResponse.json(
-      { ok: false, error: "The product was saved, but its persisted details could not be loaded." },
+      {
+        ok: false,
+        code: "PRODUCT_SAVED_HYDRATION_FAILED",
+        committed: true,
+        productId: data.id,
+        error: "The product was saved, but its response could not be assembled. Refresh the catalogue; do not submit it again.",
+      },
       { status: 503 },
     );
   }
@@ -307,11 +341,19 @@ export async function PATCH(request: NextRequest) {
       authorization.supabase,
       [data],
       authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+      "PATCH",
     );
     return NextResponse.json({ ok: true, product });
-  } catch {
+  } catch (error) {
+    logProductDiagnostic("PATCH", "post_update_hydration", [productId], error, true);
     return NextResponse.json(
-      { ok: false, error: "The product was updated, but its persisted details could not be loaded." },
+      {
+        ok: false,
+        code: "PRODUCT_UPDATED_HYDRATION_FAILED",
+        committed: true,
+        productId,
+        error: "The product update was saved, but its response could not be assembled. Refresh the catalogue; do not retry the update.",
+      },
       { status: 503 },
     );
   }
@@ -360,6 +402,7 @@ export async function DELETE(request: NextRequest) {
         authorization.supabase,
         [data],
         authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+        "DELETE",
       );
       return NextResponse.json({
         ok: true,
@@ -367,9 +410,53 @@ export async function DELETE(request: NextRequest) {
         message: "This product is referenced by stock batches, so it was archived to preserve history.",
         product,
       });
-    } catch {
+    } catch (error) {
+      logProductDiagnostic("DELETE", "post_archive_hydration", [productId], error);
       return NextResponse.json(
         { ok: false, error: "The product was archived, but its persisted details could not be loaded." },
+        { status: 503 },
+      );
+    }
+  }
+
+  const { count: priceHistoryCount, error: historyDependencyError } = await authorization.supabase
+    .from("product_price_history")
+    .select("id", { count: "exact", head: true })
+    .eq("product_id", productId);
+  if (historyDependencyError) {
+    return databaseError(historyDependencyError, "Unable to verify product history dependencies.");
+  }
+  if ((priceHistoryCount ?? 0) > 0) {
+    const { data, error } = await authorization.supabase
+      .from("products")
+      .update({ status: "Archived", archived_at: new Date().toISOString() })
+      .eq("id", productId)
+      .select("*")
+      .single();
+    if (error || !data) return databaseError(error, "The product with price history could not be archived.");
+    try {
+      const [product] = await loadProductRecords(
+        authorization.supabase,
+        [data],
+        authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+        "DELETE",
+      );
+      return NextResponse.json({
+        ok: true,
+        deleted: false,
+        message: "This product has price history, so it was archived to preserve its audit trail.",
+        product,
+      });
+    } catch (error) {
+      logProductDiagnostic("DELETE", "post_archive_hydration", [productId], error, true);
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "PRODUCT_ARCHIVED_HYDRATION_FAILED",
+          committed: true,
+          productId,
+          error: "The product was archived, but its response could not be assembled. Refresh the catalogue.",
+        },
         { status: 503 },
       );
     }
@@ -394,14 +481,16 @@ export async function DELETE(request: NextRequest) {
         authorization.supabase,
         [data],
         authorization.operator.profile.permissions?.includes("inventory.view") ?? false,
+        "DELETE",
       );
       return NextResponse.json({
         ok: true,
         deleted: false,
-        message: "A business record references this product, so it was archived to preserve history.",
+        message: "A linked business record references this product, so it was archived to preserve its history.",
         product: mapped,
       });
-    } catch {
+    } catch (error) {
+      logProductDiagnostic("DELETE", "post_archive_hydration", [productId], error);
       return NextResponse.json(
         { ok: false, error: "The product was archived, but its persisted details could not be loaded." },
         { status: 503 },

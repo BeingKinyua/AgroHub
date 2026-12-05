@@ -332,6 +332,9 @@ export default function ProductsPage() {
       if (res.ok) {
         setFeedback({ msg: res.message, type: 'success' });
         setEditDetailsProduct(null);
+      } else if (res.committed) {
+        setFeedback({ msg: res.message, type: 'error' });
+        setEditDetailsProduct(null);
       } else {
         setEditError(res.message);
       }
@@ -356,6 +359,11 @@ export default function ProductsPage() {
       const result = await operation(detailProduct.id);
       if (!result.ok) {
         setLifecycleError(result.message);
+        if ("committed" in result && result.committed) {
+          setConfirmingDelete(false);
+          setDetailProductId(null);
+          setFeedback({ msg: result.message, type: 'error' });
+        }
         return;
       }
       setFeedback({ msg: result.message, type: 'success' });
@@ -432,6 +440,9 @@ export default function ProductsPage() {
     if (res.ok) {
       setCreateOpen(false);
       resetNewProductForm();
+    } else if (res.committed) {
+      setCreateOpen(false);
+      resetNewProductForm();
     } else {
       setCreateError(uploadedPath ? `${res.message} The uploaded image was retained because the server may have completed the save.` : res.message);
     }
@@ -485,6 +496,9 @@ export default function ProductsPage() {
           <KPI label="Products on orders" value={String(orderedProductIds.size)} sublabel="Distinct products in recorded orders" />
           <KPI label="No recorded orders" value={String(products.filter((product) => product.status === 'Active' && !orderedProductIds.has(product.id)).length)} />
         </div>
+        <p className="ui-meta text-[var(--text-secondary)]">
+          Product and stock figures use database-loaded records. Order counts and category value use the current workspace order records; order-item persistence is not connected yet.
+        </p>
         <ModuleChart title="Order value by product category" subtitle="Recorded order line totals · not recognized revenue" data={categoryOrderValue} xKey="category" series={[{ key: 'value', label: 'Order value (KES)' }]} layout="vertical" />
       </section>
 
@@ -686,18 +700,18 @@ export default function ProductsPage() {
       <Modal
         open={Boolean(confirmingDelete && detailProduct)}
         onClose={() => { if (!lifecycleAction) { setConfirmingDelete(false); setLifecycleError(''); } }}
-        title="Delete product?"
+        title="Remove product?"
         subtitle={detailProduct?.name}
         size="sm"
       >
         <div className="space-y-4">
-          <p className="text-sm">If no historical records reference this product, it will be removed. Otherwise, it will be archived to preserve business history.</p>
+          <p className="text-sm">Products with price history or linked stock and business records will be archived to preserve history. Only unreferenced products without price history can be permanently removed.</p>
           {lifecycleError && <p role="alert" className="text-sm text-[var(--status-danger-fg)]">{lifecycleError}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={cardButton} disabled={Boolean(lifecycleAction)}
               onClick={() => { setConfirmingDelete(false); setLifecycleError(''); }}>Cancel</button>
             <button type="button" className="ui-button ui-button-danger" disabled={Boolean(lifecycleAction)}
-              onClick={() => void updateProductLifecycle('delete')}>{lifecycleAction === 'delete' ? 'Deleting…' : 'Delete product'}</button>
+              onClick={() => void updateProductLifecycle('delete')}>{lifecycleAction === 'delete' ? 'Removing…' : 'Remove product'}</button>
           </div>
         </div>
       </Modal>

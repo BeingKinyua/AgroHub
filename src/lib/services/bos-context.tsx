@@ -296,17 +296,17 @@ interface BosContextValue {
       | "incomingQty"
       | "priceHistory"
     >,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
   updateProduct: (
     productId: string,
     updates: Partial<Omit<ProductRecord, "id" | "sku" | "priceHistory">>,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
   updateProductPrice: (
     productId: string,
     institutionalKes: number,
     wholesaleKes: number,
     retailKes: number,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
   recordStockMovement: (input: {
     batchId: string;
     type: StockMovementRecord["type"];
@@ -481,7 +481,7 @@ interface BosContextValue {
   ) => Promise<{ ok: boolean; message: string }>;
   deleteProduct: (
     productId: string,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
 
   // Supplier Enhancements & Sourcing
   archiveSupplier: (
@@ -2056,7 +2056,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
   const createProduct: BosContextValue["createProduct"] = async (input) => {
     const persisted = await persistProduct("create", input);
-    if (persisted.ok === false) return { ok: false, message: persisted.error };
+    if (persisted.ok === false) return { ok: false, message: persisted.error, ...(persisted.committed && { committed: true }) };
     const newProd = persisted.data;
 
     setProducts((prev) => [newProd, ...prev]);
@@ -2085,7 +2085,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     if (!target) return { ok: false, message: "Product not found." };
 
     const persisted = await persistProduct("update", updates, productId);
-    if (persisted.ok === false) return { ok: false, message: persisted.error };
+    if (persisted.ok === false) return { ok: false, message: persisted.error, ...(persisted.committed && { committed: true }) };
     const updated = persisted.data;
 
     setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
@@ -2115,7 +2115,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     const persisted = await persistProduct("update", {
       pricing: { institutionalKes, wholesaleKes, retailKes },
     }, productId);
-    if (persisted.ok === false) return { ok: false, message: persisted.error };
+    if (persisted.ok === false) return { ok: false, message: persisted.error, ...(persisted.committed && { committed: true }) };
     setProducts((prev) => prev.map((p) => p.id === productId ? persisted.data : p));
 
     appendAudit(
@@ -4108,7 +4108,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
             : null;
         },
       ));
-    if (persisted.ok === false) return { ok: false, message: persisted.error };
+    if (persisted.ok === false) return { ok: false, message: persisted.error, ...(persisted.committed && { committed: true }) };
     if (persisted.data.deleted) setProducts((prev) => prev.filter((p) => p.id !== productId));
     else if (persisted.data.product) setProducts((prev) => prev.map((p) => p.id === productId ? persisted.data.product! : p));
     appendAudit(

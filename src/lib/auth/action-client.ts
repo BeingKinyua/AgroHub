@@ -4,7 +4,7 @@ export type ActionAuthorizationResult =
 
 export type ServerOperationResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string };
+  | { ok: false; error: string; committed?: boolean; resourceId?: string };
 
 const SERVER_ERROR = "Unable to verify authorization with the server. Please try again.";
 
@@ -50,7 +50,13 @@ export async function requestServerOperation<T>(
         typeof body.error === "string"
           ? body.error
           : SERVER_ERROR;
-      return { ok: false, error };
+      const committed = typeof body === "object" && body !== null &&
+        "committed" in body && body.committed === true;
+      const resourceId = typeof body === "object" && body !== null &&
+        "productId" in body && typeof body.productId === "string"
+        ? body.productId
+        : undefined;
+      return { ok: false, error, ...(committed && { committed }), ...(resourceId && { resourceId }) };
     }
     if (typeof body !== "object" || body === null || !("ok" in body) || body.ok !== true) {
       return { ok: false, error: SERVER_ERROR };

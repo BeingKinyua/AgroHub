@@ -1,6 +1,16 @@
 # Phase 2C.1 — Product CRUD and Supabase integration
 
-## Diagnosis
+## Current status (5 December 2026)
+
+- The original CRUD work is implemented across GET, POST, PATCH and DELETE; this plan's earlier POST-only notes below describe the initial implementation stage.
+- Product creation now loads price history and inventory independently. Query failures are logged on the server and returned as explicit supplementary-data status instead of turning a committed insert into a failed create.
+- The original post-insert hydration error did not retain server logs. Reproducing the current authenticated flow against local Supabase identified the same failure path: the history SELECT included `product_id`, while the strict history-row schema rejected it during mapping. The schema now accepts the database field; current API diagnostics also record operation, stage, product ID, write-commit status, database code and a bounded server-side message.
+- Local authenticated RLS checks are covered by `npm run test:products:rls`; the standard `npm test` command includes the product CRUD unit suite.
+- Products with price history are archived to preserve their audit trail; permanent deletion is limited to unreferenced products with no price history.
+- The `products.delete` permission description is updated by migration to describe this removal/archive behavior accurately.
+- Product and stock KPIs use DB-loaded product records. Order-derived KPIs still consume the current workspace order state until order-item persistence is implemented.
+
+## Historical initial diagnosis (superseded)
 
 - `NEXT_PUBLIC_SUPABASE_URL` points to the local API at `127.0.0.1:54321`; the Studio is configured at `127.0.0.1:54323` in `supabase/config.jsonc`.
 - `supabase status --workdir .` reports no running services. Current runtime product requests cannot reach Auth, PostgREST, or PostgreSQL. There are no local service logs while the stack is stopped.
@@ -24,5 +34,5 @@
 
 - Do not use service-role credentials or bypass RLS.
 - Do not persist base64 or `blob:` image previews in `products.image_url`. Persistent Storage upload is not currently implemented; communicate this clearly and permit safe HTTP(S) or local asset references only.
-- Physical deletion is allowed only for products with no current database foreign-key dependencies. If a stock batch references the product, archive it. PostgreSQL foreign keys remain the final guard against concurrent references.
+- Physical deletion is allowed only for products with no current database foreign-key dependencies or price history. Products with a stock batch or price history are archived. PostgreSQL foreign keys remain the final guard against concurrent references.
 - Do not apply migrations to a hosted project.

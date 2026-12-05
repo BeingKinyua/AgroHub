@@ -98,6 +98,7 @@ export const productRowSchema = z.object({
 }).strict();
 
 const priceHistoryRowSchema = z.object({
+  product_id: z.string().optional(),
   price_type: z.enum(["retail", "online", "wholesale", "institutional", "supplier_cost"]),
   previous_price_kes: z.coerce.number().finite().nonnegative().nullable(),
   new_price_kes: z.coerce.number().finite().positive(),

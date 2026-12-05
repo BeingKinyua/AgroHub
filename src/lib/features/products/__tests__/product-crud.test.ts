@@ -90,6 +90,7 @@ const mappedProduct = mapProductRow(
     created_at: "2026-12-01T10:00:00.000Z",
   },
   [{
+    product_id: "PRD-id",
     price_type: "institutional",
     previous_price_kes: 95,
     new_price_kes: 100,
@@ -102,6 +103,16 @@ const mappedProduct = mapProductRow(
 assert.deepEqual(productRecordSchema.safeParse(mappedProduct).success, true);
 assert.equal(mappedProduct.priceHistory[0].previousPriceKes, 95);
 assert.equal(mappedProduct.availableQty, 22);
+
+const productWithUnavailableEnrichment = {
+  ...mappedProduct,
+  supplementaryDataStatus: {
+    priceHistory: "unavailable" as const,
+    inventory: "restricted" as const,
+  },
+};
+assert.equal(productRecordSchema.safeParse(productWithUnavailableEnrichment).success, true);
+assert.equal(productWithUnavailableEnrichment.supplementaryDataStatus.inventory, "restricted");
 
 const userForRole = (role: (typeof DEFAULT_ROLES)[number]) => ({
   id: "test-user",
