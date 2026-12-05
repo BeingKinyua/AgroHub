@@ -52,3 +52,26 @@ jobs:
           RESEND_API_KEY: "re_ci_placeholder"
           RESEND_FROM_EMAIL: "Agro-Deliveries CI <onboarding@example.com>"
           GEMINI_API_KEY: "ci-only-placeholder"
+
+  database-migrations:
+    name: Fresh local Supabase migration replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start local Supabase stack
+        run: supabase start
+
+      - name: Replay migrations on a clean local database
+        run: supabase db reset --local
+
+      - name: Stop local Supabase stack
+        if: always()
+        run: supabase stop --no-backup
