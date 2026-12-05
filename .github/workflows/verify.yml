@@ -1,0 +1,54 @@
+name: Verify
+
+on:
+  push:
+    branches:
+      - develop
+      - feature/phase-2-authentication
+  pull_request:
+    branches:
+      - develop
+      - feature/phase-2-authentication
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, tests and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Run regression tests
+        run: npm test
+
+      - name: Build Next.js application
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_ci_placeholder"
+          SUPABASE_SERVICE_ROLE_KEY: "ci-only-placeholder"
+          APP_URL: "https://ci-placeholder.example"
+          RESEND_API_KEY: "re_ci_placeholder"
+          RESEND_FROM_EMAIL: "Agro-Deliveries CI <onboarding@example.com>"
+          GEMINI_API_KEY: "ci-only-placeholder"
