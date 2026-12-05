@@ -27,23 +27,25 @@ export class InvitationEmailDeliveryError extends Error {
   readonly providerCode?: string;
   readonly httpStatus?: number;
   readonly providerMessage?: string;
+  readonly providerErrorName?: string;
 
   constructor(error: unknown) {
     const name = safeString(readErrorField(error, "name"), 100) ?? "ResendError";
     const message = safeString(readErrorField(error, "message")) ?? "Resend rejected the invitation email.";
     super("Invitation email delivery failed.");
     this.name = "InvitationEmailDeliveryError";
+    this.providerErrorName = name;
     this.providerCode = safeString(readErrorField(error, "code"), 100);
     const status = readErrorField(error, "statusCode") ?? readErrorField(error, "status");
     this.httpStatus = typeof status === "number" && Number.isInteger(status) ? status : undefined;
     this.providerMessage = message;
-    Object.defineProperty(this, "cause", { value: { name, message }, configurable: true });
+    
   }
 
   toDiagnostic() {
     return {
       provider: this.provider,
-      providerErrorName: safeString(readErrorField(this.cause, "name"), 100),
+      providerErrorName: this.providerErrorName,
       providerCode: this.providerCode,
       providerHttpStatus: this.httpStatus,
       providerMessage: this.providerMessage,
