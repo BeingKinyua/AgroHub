@@ -4,6 +4,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { userAdminUpdateSchema, userStatusSchema } from "@/lib/features/users/user-payload";
 import { loadInternalUsers, userServiceErrorStatus } from "@/lib/features/users/user-service";
 import { sendInvitationEmail } from "@/lib/email/invitations";
+import { getInvitationCallbackUrl } from "@/lib/auth/invitation-callback";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -13,15 +14,6 @@ function safeErrorCode(error: unknown) {
   return /^[a-z0-9_-]{1,64}$/i.test(code) ? code : undefined;
 }
 
-function getInvitationCallback() {
-  const configuredUrl = process.env.APP_URL?.trim();
-  if (!configuredUrl) throw new Error("APP_URL is not configured.");
-  const baseUrl = new URL(configuredUrl);
-  if (!("http:" === baseUrl.protocol || "https:" === baseUrl.protocol)) {
-    throw new Error("APP_URL must use HTTP or HTTPS.");
-  }
-  return new URL("/auth/callback?next=%2Fcomplete-invitation", baseUrl).toString();
-}
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
   const { id } = await context.params;
@@ -173,7 +165,7 @@ export async function POST(_request: NextRequest, context: RouteContext) {
   const { data, error } = await admin.auth.admin.generateLink({
     type: "invite",
     email: existing.email,
-    options: { redirectTo: getInvitationCallback() },
+    options: { redirectTo: getInvitationCallbackUrl() },
   });
   if (error || !data?.properties?.action_link) {
     console.error("[bos.users] resend_link_generation_failed", { userId: id, code: safeErrorCode(error) });
