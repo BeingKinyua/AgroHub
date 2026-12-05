@@ -28,7 +28,7 @@ function getInvitationCallback() {
     ? process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL
     : process.env.VERCEL_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL;
   const configuredUrl = process.env.APP_URL?.trim() ||
-    (vercelHost ? `https://${vercelHost.trim().replace(/^https?:\\/\\//i, "")}` : undefined);
+    (vercelHost ? `https://${vercelHost.trim().replace(/^https?:\/\//i, "")}` : undefined);
 
   if (!configuredUrl) {
     throw new Error("APP_URL is required outside a Vercel deployment.");
