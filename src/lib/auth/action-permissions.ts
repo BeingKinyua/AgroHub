@@ -4,7 +4,29 @@ export interface ActionDetails extends Record<string, unknown> {
   targetStatus?: string;
   movementType?: string;
   targetStage?: string;
+  status?: string;
+  decision?: string;
   isBulkReceipt?: boolean;
+}
+
+const ACTION_DETAIL_KEYS = new Set([
+  "targetStatus",
+  "movementType",
+  "targetStage",
+  "status",
+  "decision",
+  "isBulkReceipt",
+]);
+
+export function isActionDetails(value: unknown): value is ActionDetails {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  if (entries.length > ACTION_DETAIL_KEYS.size) return false;
+  return entries.every(([key, detail]) => {
+    if (!ACTION_DETAIL_KEYS.has(key)) return false;
+    if (key === "isBulkReceipt") return typeof detail === "boolean";
+    return typeof detail === "string" && detail.trim().length > 0 && detail.length <= 80;
+  });
 }
 
 export type ActionPermissionRequirement =

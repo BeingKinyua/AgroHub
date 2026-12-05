@@ -9,6 +9,7 @@ import {
   updateProductInputSchema,
 } from "@/lib/features/products/product-payload";
 import { z } from "zod";
+import { getOwnedProductImagePath } from "@/lib/features/products/product-image-path";
 
 const querySchema = z.object({
   id: z.string().trim().min(1).max(120).optional(),
@@ -322,6 +323,14 @@ export async function PATCH(request: NextRequest) {
   if (parsed.data.status !== undefined) {
     update.archived_at = parsed.data.status === "Archived" ? new Date().toISOString() : null;
   }
+  const { data: previousProduct, error: previousProductError } = await authorization.supabase
+    .from("products")
+    .select("image_url")
+    .eq("id", productId)
+    .maybeSingle();
+  if (previousProductError) return databaseError(previousProductError, "Unable to verify the existing product image.");
+  if (!previousProduct) return NextResponse.json({ ok: false, error: "Product not found or update not permitted." }, { status: 404 });
+
   const { data, error } = await authorization.supabase
     .from("products")
     .update(update)
@@ -334,6 +343,18 @@ export async function PATCH(request: NextRequest) {
       { ok: false, error: "Product not found or update not permitted." },
       { status: 404 },
     );
+  }
+
+  if (parsed.data.imageUrl !== undefined && parsed.data.imageUrl !== previousProduct.image_url) {
+    const oldImagePath = getOwnedProductImagePath(previousProduct.image_url, authorization.operator.authUser.id);
+    if (oldImagePath) {
+      const { error: imageCleanupError } = await authorization.supabase.storage
+        .from("product-images")
+        .remove([oldImagePath]);
+      if (imageCleanupError) {
+        logProductDiagnostic("PATCH", "previous_image_cleanup", [productId], imageCleanupError, true);
+      }
+    }
   }
 
   try {
@@ -412,10 +433,13 @@ export async function DELETE(request: NextRequest) {
       });
     } catch (error) {
       logProductDiagnostic("DELETE", "post_archive_hydration", [productId], error);
-      return NextResponse.json(
-        { ok: false, error: "The product was archived, but its persisted details could not be loaded." },
-        { status: 503 },
-      );
+      return NextResponse.json({
+        ok: false,
+        code: "PRODUCT_ARCHIVED_HYDRATION_FAILED",
+        committed: true,
+        productId,
+        error: "The product was archived, but its response could not be assembled. Refresh the catalogue.",
+      }, { status: 503 });
     }
   }
 
@@ -491,10 +515,13 @@ export async function DELETE(request: NextRequest) {
       });
     } catch (error) {
       logProductDiagnostic("DELETE", "post_archive_hydration", [productId], error);
-      return NextResponse.json(
-        { ok: false, error: "The product was archived, but its persisted details could not be loaded." },
-        { status: 503 },
-      );
+      return NextResponse.json({
+        ok: false,
+        code: "PRODUCT_ARCHIVED_HYDRATION_FAILED",
+        committed: true,
+        productId,
+        error: "The product was archived, but its response could not be assembled. Refresh the catalogue.",
+      }, { status: 503 });
     }
   }
   if (deleteError) return databaseError(deleteError, "The product could not be deleted.");

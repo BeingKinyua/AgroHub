@@ -47,7 +47,7 @@ export default function ProfilePage() {
   const [phone, setPhone] = useState('');
   const [department, setDepartment] = useState('');
   const [branch, setBranch] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -87,19 +87,22 @@ export default function ProfilePage() {
 
   if (!currentUser) return null;
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName.trim()) return;
-    updateCurrentUserProfile({
+    const result = await updateCurrentUserProfile({
       fullName: fullName.trim(),
       nickname: nickname.trim() || fullName.trim().split(' ')[0],
       phone: phone.trim(),
       department: department.trim(),
       branch: branch.trim(),
     });
-    setFeedback(
-      'Operator profile identity, nickname, and branch assignment updated.'
-    );
+    setFeedback({
+      ok: result.ok,
+      message: result.ok
+        ? 'Operator profile details were saved.'
+        : result.error || 'Unable to save operator profile details.',
+    });
   };
 
   return (
@@ -123,8 +126,8 @@ export default function ProfilePage() {
       />
 
       <FeedbackBanner
-        message={feedback}
-        type="success"
+        message={feedback?.message || null}
+        type={feedback?.ok ? "success" : "error"}
         onDismiss={() => setFeedback(null)}
       />
 

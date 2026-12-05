@@ -3,7 +3,11 @@ import type { User } from "@supabase/supabase-js";
 import { fetchInternalUserProfile } from "@/lib/services/auth-profile";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { InternalUser } from "@/types/domain/bos";
-import { evaluateOperatorAccess } from "./identity-access";
+import {
+  classifyAuthResolutionFailure,
+  evaluateOperatorAccess,
+  safeAuthErrorCode,
+} from "./identity-access";
 
 export type OperatorResolution =
   | {
@@ -14,7 +18,7 @@ export type OperatorResolution =
   | {
       ok: false;
       status: 401 | 403 | 503;
-      reason: "unauthenticated" | "missing-profile" | "inactive-profile" | "profile-error";
+      reason: "unauthenticated" | "auth-unavailable" | "missing-profile" | "inactive-profile" | "profile-error";
       error: string;
     };
 
@@ -26,11 +30,21 @@ export async function getCurrentOperator(): Promise<OperatorResolution> {
   } = await supabase.auth.getUser();
 
   if (authError || !user) {
+    const failure = classifyAuthResolutionFailure(authError);
+    console.warn("[auth.identity] operator_resolution_failed", {
+      stage: "auth_user_lookup",
+      status: failure.status,
+      reason: failure.reason,
+      errorCode: safeAuthErrorCode(authError),
+    });
     return {
       ok: false,
-      status: 401,
-      reason: "unauthenticated",
-      error: "Authentication is required.",
+      status: failure.status,
+      reason: failure.reason,
+      error:
+        failure.status === 401
+          ? "Authentication is required."
+          : "Unable to verify the authenticated session.",
     };
   }
 
@@ -38,6 +52,11 @@ export async function getCurrentOperator(): Promise<OperatorResolution> {
     await fetchInternalUserProfile(supabase, user.id);
 
   if (profileFailure === "query-error") {
+    console.error("[auth.identity] operator_resolution_failed", {
+      stage: "internal_profile_lookup",
+      status: 503,
+      reason: "profile_lookup_unavailable",
+    });
     return {
       ok: false,
       status: 503,
@@ -48,6 +67,11 @@ export async function getCurrentOperator(): Promise<OperatorResolution> {
 
   const access = evaluateOperatorAccess(profile?.status);
   if (access.allowed === false) {
+    console.info("[auth.identity] operator_access_denied", {
+      stage: "internal_profile_validation",
+      status: 403,
+      reason: access.reason,
+    });
     return {
       ok: false,
       status: 403,

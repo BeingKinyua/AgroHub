@@ -33,3 +33,12 @@ export async function uploadProductImage(file: File) {
   return { path, url: data.publicUrl };
 }
 
+export async function removeOwnedProductImage(path: string) {
+  const supabase = createSupabaseBrowserClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError || !user || !path.startsWith(`${user.id}/`) || path.includes("..")) return false;
+
+  const { error } = await supabase.storage.from("product-images").remove([path]);
+  return !error;
+}
+

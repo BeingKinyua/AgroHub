@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mapProductRow, productRecordSchema } from "../product-payload";
+import { ALL_PERMISSIONS } from "../../../permissions/rbac";
 
 function localEnvironment() {
   const url = process.env.AGROHUB_LOCAL_SUPABASE_URL;
@@ -21,6 +22,8 @@ const userIds: string[] = [];
 const roleIds: string[] = [];
 const productIds: string[] = [];
 const warehouseIds: string[] = [];
+const storagePaths: string[] = [];
+const auditIds: string[] = [];
 const clients = new Map<string, SupabaseClient>();
 const runId = randomUUID();
 
@@ -82,9 +85,11 @@ async function insertProduct(client: SupabaseClient, label: string) {
 }
 
 async function cleanup() {
+  if (storagePaths.length) await adminClient.storage.from("product-images").remove(storagePaths);
   await adminClient.from("stock_batches").delete().in("product_id", productIds);
   await adminClient.from("product_price_history").delete().in("product_id", productIds);
   await adminClient.from("products").delete().in("id", productIds);
+  if (auditIds.length) await adminClient.from("audit_logs").delete().in("id", auditIds);
   await adminClient.from("warehouses").delete().in("id", warehouseIds);
   for (const id of userIds) await adminClient.auth.admin.deleteUser(id);
   if (roleIds.length) await adminClient.from("roles").delete().in("id", roleIds);
@@ -94,9 +99,25 @@ async function cleanup() {
 async function run() {
   try {
     const administrator = await createRoleSession("administrator");
-    const procurement = await createRoleSession("procurement_officer");
-    const storekeeper = await createRoleSession("storekeeper");
-    const viewer = await createRoleSession("viewer");
+    const roleIdsToCertify = [
+      "administrator", "business_owner", "manager", "procurement_officer",
+      "finance_officer", "storekeeper", "logistics_officer", "sales_representative", "viewer",
+    ];
+    const roleSessions = new Map<string, SupabaseClient>([["administrator", administrator]]);
+    for (const roleId of roleIdsToCertify.slice(1)) roleSessions.set(roleId, await createRoleSession(roleId));
+    const procurement = roleSessions.get("procurement_officer")!;
+    const storekeeper = roleSessions.get("storekeeper")!;
+    const viewer = roleSessions.get("viewer")!;
+
+    const { data: databasePermissions, error: permissionsError } = await adminClient
+      .from("permissions")
+      .select("key");
+    assert.ifError(permissionsError);
+    assert.deepEqual(
+      (databasePermissions ?? []).map(({ key }) => key).sort(),
+      ALL_PERMISSIONS.map(({ key }) => key).sort(),
+      "TypeScript and database permission catalogues should match exactly.",
+    );
     const restrictedRoleId = `rls_no_inventory_${runId.replaceAll("-", "")}`;
     const { error: roleError } = await adminClient.from("roles").insert({
       id: restrictedRoleId,
@@ -116,6 +137,106 @@ async function run() {
 
     const adminProduct = await insertProduct(administrator, "administrator");
     const procurementProduct = await insertProduct(procurement, "procurement");
+
+    const { data: rolePermissions, error: rolePermissionsError } = await adminClient
+      .from("role_permissions")
+      .select("role_id,permission_key")
+      .in("role_id", roleIdsToCertify);
+    assert.ifError(rolePermissionsError);
+    const permissionSetByRole = new Map<string, Set<string>>();
+    for (const { role_id: roleId, permission_key: permissionKey } of rolePermissions ?? []) {
+      const set = permissionSetByRole.get(roleId) ?? new Set<string>();
+      set.add(permissionKey);
+      permissionSetByRole.set(roleId, set);
+    }
+    const { data: adminAuth } = await administrator.auth.getUser();
+    assert.ok(adminAuth.user);
+    const adminImagePath = `${adminAuth.user.id}/${randomUUID()}.png`;
+    const { error: adminImageUploadError } = await administrator.storage.from("product-images").upload(
+      adminImagePath, new Blob(["admin image"], { type: "image/png" }), { contentType: "image/png" },
+    );
+    assert.ifError(adminImageUploadError);
+    storagePaths.push(adminImagePath);
+
+    for (const roleId of roleIdsToCertify) {
+      const client = roleSessions.get(roleId)!;
+      const permissions = permissionSetByRole.get(roleId) ?? new Set<string>();
+      const { data: visibleRows, error: visibleRowsError } = await client
+        .from("products").select("id").eq("id", adminProduct.id);
+      assert.ifError(visibleRowsError);
+      assert.equal(visibleRows?.length === 1, permissions.has("products.view"), `${roleId}: products.view should match RLS visibility.`);
+
+      const insertedId = `RLS-${roleId}-${randomUUID()}`;
+      const { data: insertedRows, error: insertError } = await client.from("products").insert({
+        id: insertedId,
+        name: `RLS role matrix ${roleId}`,
+        category: "Fresh Vegetables",
+        unit: "kilograms",
+        description: "Temporary local role matrix record.",
+        retail_price_kes: 140,
+        online_price_kes: 135,
+        wholesale_price_kes: 110,
+        institutional_price_kes: 100,
+        last_supplier_cost_kes: 80,
+      }).select("id");
+      assert.equal(!insertError, permissions.has("products.create"), `${roleId}: products.create should match RLS insert access.`);
+      if (insertedRows?.[0]) productIds.push(insertedRows[0].id);
+
+      const { data: updatedRows, error: updateError } = await client
+        .from("products").update({ description: `RLS role matrix update ${roleId}` })
+        .eq("id", adminProduct.id).select("id");
+      assert.ifError(updateError);
+      assert.equal(updatedRows?.length === 1, permissions.has("products.edit"), `${roleId}: products.edit should match RLS update access.`);
+
+      const imagePath = `${(await client.auth.getUser()).data.user!.id}/${randomUUID()}.png`;
+      const { error: imageUploadError } = await client.storage.from("product-images").upload(
+        imagePath, new Blob(["test image"], { type: "image/png" }), { contentType: "image/png" },
+      );
+      const canManageImages = permissions.has("products.create") || permissions.has("products.edit");
+      assert.equal(!imageUploadError, canManageImages, `${roleId}: product image uploads should match create/edit permissions.`);
+      if (!imageUploadError) {
+        storagePaths.push(imagePath);
+        const { error: ownImageDeleteError } = await client.storage.from("product-images").remove([imagePath]);
+        assert.ifError(ownImageDeleteError);
+      }
+
+      const { data: foreignImageDeleteRows, error: foreignImageDeleteError } = await client.storage.from("product-images").remove([adminImagePath]);
+      assert.ifError(foreignImageDeleteError);
+      assert.equal(foreignImageDeleteRows?.length ?? 0, 0, `${roleId}: users cannot remove another operator's image.`);
+    }
+
+    const { data: viewerUser } = await viewer.auth.getUser();
+    assert.ok(viewerUser.user);
+    const { data: selfRoleChange, error: selfRoleChangeError } = await viewer
+      .from("users").update({ role_id: "administrator" }).eq("id", viewerUser.user.id).select("id");
+    assert.ok(selfRoleChangeError || (selfRoleChange?.length ?? 0) === 0, "Users cannot assign themselves a role through direct table writes.");
+
+    const viewerPermission = (rolePermissions ?? []).find(({ role_id }) => role_id === "viewer");
+    assert.ok(viewerPermission, "Viewer should have at least one seeded permission for the direct-write check.");
+    const { data: permissionChange, error: permissionChangeError } = await viewer
+      .from("role_permissions")
+      .update({ permission_key: "products.delete" })
+      .eq("role_id", viewerPermission.role_id)
+      .eq("permission_key", viewerPermission.permission_key)
+      .select("role_id");
+    if (permissionChange?.length) {
+      await adminClient.from("role_permissions").delete().eq("role_id", "viewer").eq("permission_key", "products.delete");
+      await adminClient.from("role_permissions").insert({ role_id: "viewer", permission_key: viewerPermission.permission_key });
+    }
+    assert.ok(permissionChangeError || (permissionChange?.length ?? 0) === 0, "Authenticated users cannot directly edit role permissions.");
+
+    const auditId = `RLS-${runId}`;
+    auditIds.push(auditId);
+    const { error: auditInsertError } = await viewer.from("audit_logs").insert({
+      id: auditId,
+      actor_id: viewerUser.user.id,
+      actor_name: "RLS test",
+      actor_role: "Viewer",
+      entity_type: "User",
+      entity_id: viewerUser.user.id,
+      action: "rls.test.forged_audit",
+    });
+    assert.ok(auditInsertError, "Authenticated users cannot directly forge audit records.");
 
     const { data: history, error: historyError } = await procurement
       .from("product_price_history")

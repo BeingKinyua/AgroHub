@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   hasActionPermissions,
+  isActionDetails,
   resolveActionPermission,
   type ActionDetails,
 } from '@/lib/auth/action-permissions';
@@ -24,8 +25,7 @@ export async function POST(req: NextRequest) {
     if (
       !body ||
       typeof body.operation !== 'string' ||
-      (body.details !== undefined &&
-        (typeof body.details !== 'object' || body.details === null || Array.isArray(body.details)))
+      (body.details !== undefined && !isActionDetails(body.details))
     ) {
       return NextResponse.json(
         { error: 'Invalid server action request payload.' },
@@ -60,6 +60,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      authorized: true,
+      persisted: false,
       verifiedAt: new Date().toISOString(),
       actor: {
         id: operator.profile.id,
@@ -68,6 +70,7 @@ export async function POST(req: NextRequest) {
         email: operator.profile.email,
       },
       operation: body.operation,
+      message: "Permission preflight completed. The business operation was not persisted by this endpoint.",
     });
   } catch {
     return NextResponse.json(

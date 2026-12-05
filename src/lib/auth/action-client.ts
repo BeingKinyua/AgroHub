@@ -1,5 +1,5 @@
 export type ActionAuthorizationResult =
-  | { ok: true }
+  | { ok: true; persisted: false }
   | { ok: false; error: string };
 
 export type ServerOperationResult<T> =
@@ -13,7 +13,7 @@ export async function requestServerActionAuthorization(
 ): Promise<ActionAuthorizationResult> {
   try {
     const response = await request();
-    let body: { ok?: boolean; error?: string } | null = null;
+    let body: { ok?: boolean; error?: string; authorized?: boolean; persisted?: boolean } | null = null;
     try {
       body = await response.json();
     } catch {
@@ -27,11 +27,11 @@ export async function requestServerActionAuthorization(
       };
     }
 
-    if (body?.ok !== true) {
+    if (body?.ok !== true || body.authorized !== true || body.persisted !== false) {
       return { ok: false, error: SERVER_ERROR };
     }
 
-    return { ok: true };
+    return { ok: true, persisted: false };
   } catch {
     return { ok: false, error: SERVER_ERROR };
   }

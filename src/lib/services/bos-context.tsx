@@ -2,6 +2,7 @@
 
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -11,6 +12,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { useUi } from "@/providers/ui-provider";
 import type { ThemeMode, ToastItem } from "@/providers/ui-provider";
 import { productRecordSchema } from "@/lib/features/products/product-payload";
+import { internalUserListSchema, internalUserSchema } from "@/lib/features/users/user-payload";
 import {
   AccountStatus,
   ApprovalRequestRecord,
@@ -167,7 +169,8 @@ interface BosContextValue {
     phone: string;
     department: string;
     branch: string;
-  }) => void;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  refreshInternalUsers: () => Promise<{ ok: boolean; error?: string }>;
 
   // Demo / Prototype Mode
   demoModeEnabled: boolean;
@@ -190,6 +193,8 @@ interface BosContextValue {
 
   // Operational Entities
   users: InternalUser[];
+  usersLoading: boolean;
+  usersError: string | null;
   warehouses: WarehouseRecord[];
   products: ProductRecord[];
   productsLoading: boolean;
@@ -370,6 +375,11 @@ interface BosContextValue {
     userId: string,
     status: AccountStatus,
   ) => Promise<{ ok: boolean; message: string }>;
+  resendUserInvitation: (userId: string) => Promise<{ ok: boolean; message: string }>;
+  updateInternalMemberProfile: (
+    userId: string,
+    updates: { fullName: string; nickname: string; department: string; branch: string; phone: string; roleId?: string },
+  ) => Promise<{ ok: boolean; message: string }>;
   toggleRolePermission: (
     roleId: string,
     permission: PermissionKey,
@@ -475,10 +485,10 @@ interface BosContextValue {
   getProductSkuPreview: (category: string) => string;
   archiveProduct: (
     productId: string,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
   restoreProduct: (
     productId: string,
-  ) => Promise<{ ok: boolean; message: string }>;
+  ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
   deleteProduct: (
     productId: string,
   ) => Promise<{ ok: boolean; message: string; committed?: boolean }>;
@@ -672,7 +682,9 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const { pushToast } = ui;
 
   const [roles, setRoles] = useState<RoleDefinition[]>(DEFAULT_ROLES);
-  const [users, setUsers] = useState<InternalUser[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<InternalUser[]>(isDemoMode ? INITIAL_USERS : []);
+  const [userDirectoryLoading, setUserDirectoryLoading] = useState(false);
+  const [userDirectoryError, setUserDirectoryError] = useState<string | null>(null);
   const [warehouses] = useState<WarehouseRecord[]>(INITIAL_WAREHOUSES);
   const [products, setProducts, currentProducts] =
     useBusinessRecords(isDemoMode ? INITIAL_PRODUCTS : []);
@@ -763,6 +775,46 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const can = (permission: PermissionKey): boolean => {
     return hasPermission(currentUser, permission, roles);
   };
+
+  const refreshInternalUsers = useCallback(async () => {
+    if (isDemoMode) {
+      setUsers(INITIAL_USERS);
+      setUserDirectoryError(null);
+      setUserDirectoryLoading(false);
+      return { ok: true as const };
+    }
+    if (!currentUser || !currentUser.permissions?.includes("administration.users.view")) {
+      setUsers([]);
+      setUserDirectoryError(null);
+      setUserDirectoryLoading(false);
+      return { ok: true as const };
+    }
+
+    setUserDirectoryLoading(true);
+    const result = await requestServerOperation(
+      () => fetch("/api/bos/users"),
+      (body) => {
+        if (!Array.isArray(body.users)) return null;
+        const parsed = internalUserListSchema.safeParse(body.users);
+        return parsed.success ? parsed.data : null;
+      },
+    );
+    if (result.ok === false) {
+      setUsers([]);
+      setUserDirectoryError(result.error);
+      setUserDirectoryLoading(false);
+      return { ok: false as const, error: result.error };
+    }
+    setUsers(result.data);
+    setUserDirectoryError(null);
+    setUserDirectoryLoading(false);
+    return { ok: true as const };
+  }, [currentUser, isDemoMode]);
+
+  useEffect(() => {
+    if (!auth.isInitialized) return;
+    void refreshInternalUsers();
+  }, [auth.isInitialized, currentUser?.id, isDemoMode, refreshInternalUsers]);
 
   useEffect(() => {
     if (isDemoMode) {
@@ -872,27 +924,39 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateCurrentUserProfile: BosContextValue["updateCurrentUserProfile"] =
-    (updates) => {
-      if (!currentUser) return;
-      const updated: InternalUser = {
-        ...currentUser,
-        ...updates,
-      };
-      updateProfileDetails(updates);
-      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-      appendAudit(
-        "Account",
-        `Profile (${updated.email})`,
-        "Updated Operator Profile Details",
-        `${currentUser.fullName} ("${currentUser.nickname}")`,
-        `${updated.fullName} ("${updated.nickname}") · ${updated.branch}`,
+    async (updates) => {
+      if (!currentUser) return { ok: false, error: "Not authenticated." };
+      const result = await requestServerOperation(
+        () => fetch("/api/bos/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(updates),
+        }),
+        (body) => {
+          const parsed = internalUserSchema.safeParse(body.profile);
+          return parsed.success ? parsed.data : null;
+        },
       );
+      if (result.ok === false) {
+        pushToast({ title: "Profile update failed", description: result.error, tone: "error" });
+        return { ok: false, error: result.error };
+      }
+
+      const updated = result.data;
+      updateProfileDetails({
+        fullName: updated.fullName,
+        nickname: updated.nickname,
+        phone: updated.phone,
+        department: updated.department,
+        branch: updated.branch,
+      });
+      setUsers((prev) => prev.map((user) => user.id === updated.id ? updated : user));
       pushToast({
         title: "Profile Updated",
-        description:
-          "Your operator account details have been saved in workspace state.",
+        description: "Your operator profile has been saved.",
         tone: "success",
       });
+      return { ok: true };
     };
 
   const verifyServerAction = async (
@@ -3106,49 +3170,24 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   const inviteInternalMember: BosContextValue["inviteInternalMember"] = async (
     input,
   ) => {
-    const auth = await verifyServerAction("user.invite");
-    if (!auth.ok) return { ok: false, message: auth.error! };
-
-    const exists = users.some(
-      (u) => u.email.toLowerCase() === input.email.trim().toLowerCase(),
+    const result = await requestServerOperation(
+      () => fetch("/api/bos/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      }),
+      (body) => {
+        if (typeof body.userId !== "string" || body.invitationSent !== true) return null;
+        const parsed = internalUserSchema.safeParse(body.user);
+        return { userId: body.userId, user: parsed.success ? parsed.data : null };
+      },
     );
-    if (exists) {
-      return {
-        ok: false,
-        message: "An internal operator with this work email already exists.",
-      };
+    if (result.ok === false) {
+      return { ok: false, message: result.error };
     }
-
-    const roleObj = roles.find((r) => r.id === input.roleId);
-    const derivedNickname =
-      input.nickname?.trim() || input.fullName.trim().split(" ")[0];
-
-    const newUser: InternalUser = {
-      id: `USR-0${users.length + 1}`,
-      email: input.email.trim().toLowerCase(),
-      fullName: input.fullName.trim(),
-      nickname: derivedNickname,
-      roleId: input.roleId,
-      roleName: roleObj?.name || input.roleId,
-      status: "Invited",
-      department: input.department,
-      branch: input.branch,
-      phone: input.phone,
-      lastActiveAt: "Invitation Sent (Pending Sign-In)",
-      invitedBy: currentUser?.fullName || "Administrator",
-    };
-
-    setUsers((prev) => [newUser, ...prev]);
-
-    appendAudit(
-      "Administration",
-      `User ${newUser.email}`,
-      "Invited New Internal Operator via Supabase Admin Auth",
-      "None",
-      `Role: ${newUser.roleName} · Status: Invited`,
-    );
-
-    const msg = `Invitation dispatched to ${newUser.fullName} (${newUser.email}) with role ${newUser.roleName}.`;
+    if (result.data.user) setUsers((previous) => [result.data.user!, ...previous.filter((user) => user.id !== result.data.userId)]);
+    else await refreshInternalUsers();
+    const msg = "Invitation email sent and the operator profile was saved.";
     pushToast({
       title: "Internal Member Invited",
       description: msg,
@@ -3159,32 +3198,69 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
 
   const updateUserAccountStatus: BosContextValue["updateUserAccountStatus"] =
     async (userId, status) => {
-      const auth = await verifyServerAction("user.update-status", { status });
-      if (!auth.ok) return { ok: false, message: auth.error! };
-
       const target = users.find((u) => u.id === userId);
       if (!target) return { ok: false, message: "User not found." };
-
-      setUsers((prev) =>
-        prev.map((u) => (u.id === userId ? { ...u, status } : u)),
+      const result = await requestServerOperation(
+        () => fetch(`/api/bos/users/${encodeURIComponent(userId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status }),
+        }),
+        (body) => {
+          const parsed = internalUserSchema.safeParse(body.user);
+          return parsed.success ? parsed.data : null;
+        },
       );
+      if (result.ok === false) {
+        if (result.committed) await refreshInternalUsers();
+        return { ok: false, message: result.error };
+      }
+      setUsers((previous) => previous.map((user) => user.id === userId ? result.data : user));
 
-      appendAudit(
-        "Administration",
-        `User ${target.email}`,
-        "Changed Operator Account Status",
-        `Status: ${target.status}`,
-        `Status: ${status}`,
-      );
-
-      const msg = `${target.fullName}'s account status is now ${status}.`;
+      const msg = `${target.fullName}'s account status is now ${result.data.status}.`;
       pushToast({
-        title: `Account ${status}`,
+        title: `Account ${result.data.status}`,
         description: msg,
-        tone: status === "Active" ? "success" : "warning",
+        tone: result.data.status === "Active" ? "success" : "warning",
       });
       return { ok: true, message: msg };
     };
+
+  const resendUserInvitation: BosContextValue["resendUserInvitation"] = async (userId) => {
+    const result = await requestServerOperation(
+      () => fetch(`/api/bos/users/${encodeURIComponent(userId)}`, { method: "POST" }),
+      (body) => body.invitationSent === true ? { invitationSent: true } : null,
+    );
+    if (result.ok === false) {
+      if (result.committed) await refreshInternalUsers();
+      return { ok: false, message: result.error };
+    }
+    const message = "A new invitation link was sent.";
+    pushToast({ title: "Invitation resent", description: message, tone: "success" });
+    return { ok: true, message };
+  };
+
+  const updateInternalMemberProfile: BosContextValue["updateInternalMemberProfile"] = async (userId, updates) => {
+    const result = await requestServerOperation(
+      () => fetch(`/api/bos/users/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      }),
+      (body) => {
+        const parsed = internalUserSchema.safeParse(body.user);
+        return parsed.success ? parsed.data : null;
+      },
+    );
+    if (result.ok === false) {
+      if (result.committed) await refreshInternalUsers();
+      return { ok: false, message: result.error };
+    }
+    setUsers((previous) => previous.map((user) => user.id === userId ? result.data : user));
+    const message = `${result.data.fullName}'s profile was saved.`;
+    pushToast({ title: "User profile updated", description: message, tone: "success" });
+    return { ok: true, message };
+  };
 
   const toggleRolePermission: BosContextValue["toggleRolePermission"] = async (
     roleId,
@@ -4025,7 +4101,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     if (!target) return { ok: false, message: "Product not found." };
 
     const saved = await persistProduct("update", { status: "Archived" }, productId);
-    if (saved.ok === false) return { ok: false, message: saved.error };
+    if (saved.ok === false) return { ok: false, message: saved.error, ...(saved.committed && { committed: true }) };
     const updated = saved.data;
     setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
     appendAudit(
@@ -4063,7 +4139,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     if (!target) return { ok: false, message: "Product not found." };
 
     const saved = await persistProduct("update", { status: "Active" }, productId);
-    if (saved.ok === false) return { ok: false, message: saved.error };
+    if (saved.ok === false) return { ok: false, message: saved.error, ...(saved.committed && { committed: true }) };
     const updated = saved.data;
     setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
     appendAudit(
@@ -4997,6 +5073,7 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         logout,
         switchTestPersona,
         updateCurrentUserProfile,
+        refreshInternalUsers,
         demoModeEnabled: ui.demoModeEnabled,
         setDemoModeEnabled: ui.setDemoModeEnabled,
         theme: ui.theme,
@@ -5009,6 +5086,8 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         can,
         activePermissions,
         users,
+        usersLoading: userDirectoryLoading,
+        usersError: userDirectoryError,
         warehouses,
         products,
         productsLoading,
@@ -5058,6 +5137,8 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         resolveApproval,
         inviteInternalMember,
         updateUserAccountStatus,
+        resendUserInvitation,
+        updateInternalMemberProfile,
         toggleRolePermission,
         createCustomer,
         createCrmTicket,

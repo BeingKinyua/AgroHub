@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import {
+  classifyAuthResolutionFailure,
   evaluateOperatorAccess,
   hasDatabasePermission,
+  safeAuthErrorCode,
 } from "../../auth/identity-access";
 import { hasPermission } from "../../permissions/rbac";
 
@@ -29,6 +31,24 @@ assert.deepEqual(evaluateOperatorAccess("Unknown"), {
 
 assert.equal(hasDatabasePermission("orders.edit", ["orders.view", "orders.edit"]), true);
 assert.equal(hasDatabasePermission("orders.approve", ["orders.view", "orders.edit"]), false);
+assert.deepEqual(classifyAuthResolutionFailure({ status: 401 }), {
+  status: 401,
+  reason: "unauthenticated",
+});
+assert.deepEqual(classifyAuthResolutionFailure({ status: 503 }), {
+  status: 503,
+  reason: "auth-unavailable",
+});
+assert.deepEqual(classifyAuthResolutionFailure({ status: 429 }), {
+  status: 503,
+  reason: "auth-unavailable",
+});
+assert.deepEqual(classifyAuthResolutionFailure(new Error("network unavailable")), {
+  status: 503,
+  reason: "auth-unavailable",
+});
+assert.equal(safeAuthErrorCode({ code: "session_not_found" }), "session_not_found");
+assert.equal(safeAuthErrorCode({ code: "private message with email" }), undefined);
 assert.equal(
   hasPermission(
     {

@@ -10,6 +10,7 @@ import {
   toProductUpdate,
   updateProductInputSchema,
 } from "../product-payload";
+import { getOwnedProductImagePath } from "../product-image-path";
 
 const productInput = {
   name: "Kale",
@@ -37,6 +38,11 @@ assert.equal(createProductInputSchema.safeParse({ ...productInput, pricing: { ..
 assert.equal(createProductInputSchema.safeParse({ ...productInput, imageUrl: "data:image/png;base64,abc" }).success, false);
 assert.equal(createProductInputSchema.safeParse({ ...productInput, imageUrl: "javascript:alert(1)" }).success, false);
 assert.equal(createProductInputSchema.safeParse({ ...productInput, imageUrl: "https://cdn.example.test/kale.jpg" }).success, true);
+const ownerId = "user-123";
+const publicImage = `http://127.0.0.1:54321/storage/v1/object/public/product-images/${ownerId}/photo.webp`;
+assert.equal(getOwnedProductImagePath(publicImage, ownerId), `${ownerId}/photo.webp`);
+assert.equal(getOwnedProductImagePath("/images/fresh-produce.jpg", ownerId), null);
+assert.equal(getOwnedProductImagePath(publicImage.replace(ownerId, "another-user"), ownerId), null);
 
 assert.deepEqual(toProductInsert(createProductInputSchema.parse(productInput), "PRD-id"), {
   id: "PRD-id",

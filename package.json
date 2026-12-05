@@ -8,7 +8,7 @@
     "start": "next start -p 3000 -H 0.0.0.0",
     "clean": "rm -rf .next",
     "lint": "tsc --noEmit",
-    "test": "jiti src/lib/services/__tests__/business-rules.test.ts && jiti src/lib/features/products/__tests__/product-crud.test.ts",
+    "test": "jiti src/lib/services/__tests__/business-rules.test.ts && jiti src/lib/features/products/__tests__/product-crud.test.ts && jiti src/lib/services/__tests__/auth-access.test.ts && jiti src/lib/services/__tests__/action-authorization.test.ts && jiti src/lib/features/users/__tests__/user-payload.test.ts && jiti src/lib/email/__tests__/invitation-template.test.ts",
     "test:products:rls": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-product-rls.ps1",
     "test:products:rls:runner": "jiti src/lib/features/products/__tests__/product-rls.integration.test.ts"
   },
@@ -27,6 +27,7 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "recharts": "^2.15.2",
+    "resend": "^6.42.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -39,7 +39,7 @@ import {
 import { ProductRecord, UnitOfMeasure } from "@/types/domain/bos";
 import { IMAGE_PATHS } from "@/lib/services/initial-data";
 import { ModuleChart } from "@/components/ui/ModuleChart";
-import { uploadProductImage } from "@/lib/features/products/product-image-upload";
+import { removeOwnedProductImage, uploadProductImage } from "@/lib/features/products/product-image-upload";
 
 const CATEGORIES = [
   "All",
@@ -493,10 +493,9 @@ export default function ProductsPage() {
         setCreateOpen(false);
         resetNewProductForm();
       } else {
+        if (uploadedPath) await removeOwnedProductImage(uploadedPath).catch(() => false);
         setCreateError(
-          uploadedPath
-            ? `${res.message} The uploaded image was retained because the server may have completed the save.`
-            : res.message,
+          res.message,
         );
       }
     } catch (error) {

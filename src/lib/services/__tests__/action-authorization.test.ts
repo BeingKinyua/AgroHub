@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   hasActionPermissions,
+  isActionDetails,
   resolveActionPermission,
 } from "../../auth/action-permissions";
 import {
@@ -70,6 +71,11 @@ assert.equal(
 );
 assert.equal(resolveActionPermission("order.advance-status", { targetStatus: "not-a-stage" }), null);
 assert.equal(resolveActionPermission("unknown.operation"), null);
+assert.equal(isActionDetails({ targetStatus: "Picking" }), true);
+assert.equal(isActionDetails({ isBulkReceipt: true }), true);
+assert.equal(isActionDetails({ requiredPermission: "dashboard.view" }), false);
+assert.equal(isActionDetails({ targetStatus: ["Picking"] }), false);
+assert.equal(isActionDetails([]), false);
 
 const invitationRequirement = resolveActionPermission("user.invite")!;
 assert.equal(hasActionPermissions(invitationRequirement, ["administration.users.create"]), true);
@@ -107,12 +113,13 @@ const denied = await requestServerActionAuthorization(async () =>
 assert.equal(denied.ok, false);
 
 const approved = await requestServerActionAuthorization(async () =>
-  new Response(JSON.stringify({ ok: true }), {
+  new Response(JSON.stringify({ ok: true, authorized: true, persisted: false }), {
     status: 200,
     headers: { "Content-Type": "application/json" },
   }),
 );
 assert.equal(approved.ok, true);
+assert.equal(approved.ok && approved.persisted, false);
 
 const savedProduct = await requestServerOperation(
   async () => new Response(JSON.stringify({ ok: true, productId: "PRD-test" })),
