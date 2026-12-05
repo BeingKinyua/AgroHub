@@ -16,7 +16,7 @@ function safeErrorDetails(error: unknown) {
   return {
     ...(typeof code === "string" && /^[a-z0-9_-]{1,64}$/i.test(code) ? { code } : {}),
     ...(typeof status === "number" ? { httpStatus: status } : {}),
-    ...(typeof message === "string" ? { message: message.slice(0, 500) } : {}),
+    ...(typeof message === "string" ? { message: message.replace(/[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}/g, "[redacted-email]").slice(0, 500) } : {}),
     ...(typeof details === "string" ? { details: details.slice(0, 500) } : {}),
     ...(typeof hint === "string" ? { hint: hint.slice(0, 300) } : {}),
     ...(error instanceof InvitationEmailDeliveryError ? error.toDiagnostic() : {}),
