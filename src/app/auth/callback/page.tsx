@@ -44,7 +44,13 @@ export default function AuthCallbackPage() {
     }
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) finish();
+      if (session && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION")) {
+        finish();
+        return;
+      }
+      if (event === "INITIAL_SESSION" && !session && !params.has("code")) {
+        fail("No active invitation session was found. The link may have expired or already been used.");
+      }
     });
 
     const initialize = async () => {
@@ -67,13 +73,8 @@ export default function AuthCallbackPage() {
         return;
       }
 
-      // The invite verification flow may return tokens in the URL fragment.
-      // The browser client consumes that fragment during initialization.
-      window.setTimeout(() => {
-        if (active && !redirected) {
-          fail("No active invitation session was found. The link may have expired or already been used.");
-        }
-      }, 1200);
+      // The browser client processes implicit-flow tokens from the URL fragment
+      // and emits INITIAL_SESSION with the resulting session when initialization completes.
     };
 
     void initialize();
