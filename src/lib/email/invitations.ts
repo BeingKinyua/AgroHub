@@ -18,7 +18,7 @@ function safeString(value: unknown, maxLength = 500): string | undefined {
   if (typeof value !== "string" || !value.trim()) return undefined;
   return value
     .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[redacted-email]")
-    .replace(/Bearer\s+\\S+/gi, "Bearer [redacted]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
     .slice(0, maxLength);
 }
 
