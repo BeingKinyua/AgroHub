@@ -110,7 +110,7 @@ function mapSupplier(row: SupplierRow) {
     preferredSupplier: offering.preferred_supplier,
     notes: offering.notes ?? undefined,
     lastUpdated: offering.updated_at.slice(0, 10),
-    lastPriceUpdate: offering.updated_at.slice(0, 10),
+    lastPriceUpdate: (offering.supplier_quote_history ?? []).reduce((latest, quote) => quote.recorded_at > latest ? quote.recorded_at : latest, offering.updated_at).slice(0, 10),
     quoteHistory: (offering.supplier_quote_history ?? [])
       .sort((a, b) => a.recorded_at.localeCompare(b.recorded_at))
       .map((quote) => ({
@@ -230,7 +230,7 @@ export async function PATCH(request: NextRequest) {
     const { error } = await authorization.supabase.rpc("transition_supplier_master_data", {
       p_supplier_id: id,
       p_status: status,
-      p_reason: transition.data.action === "suspend" ? transition.data.reason : null,
+      p_reason: transition.data.action === "suspend" ? transition.data.reason : transition.data.action === "approve" ? transition.data.comment ?? null : null,
       p_archived: transition.data.action === "archive" ? true : transition.data.action === "restore" ? false : null,
     });
     if (error) return apiError(error, "The supplier status could not be changed.");
