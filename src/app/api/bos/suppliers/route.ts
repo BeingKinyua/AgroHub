@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authorizeServerOperation } from "@/lib/auth/authorize-server-operation";
 import { getCurrentOperator } from "@/lib/auth/server-identity";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type { PermissionKey } from "@/types/domain/bos";
 
 const unitSchema = z.enum(["kilograms", "pieces", "bunches", "dozens", "packs", "bags"]);
 const offeringSchema = z.object({
@@ -168,7 +169,7 @@ async function loadSupplier(supabase: Awaited<ReturnType<typeof import("@/lib/su
   return { data: data ? mapSupplier(data as unknown as SupplierRow) : null, error: null };
 }
 
-async function authorizeAnySupplierPermission(permissions: string[]) {
+async function authorizeAnySupplierPermission(permissions: PermissionKey[]) {
   const operator = await getCurrentOperator();
   if (operator.ok === false) return { ok: false as const, status: operator.status, error: operator.error };
   const granted = operator.profile.permissions ?? [];
