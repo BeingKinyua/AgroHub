@@ -23,10 +23,11 @@ alter table public.suppliers
   add column if not exists archived_at timestamptz,
   add column if not exists quality_score_pct numeric(5,2) not null default 95.00,
   add column if not exists recent_price_trend text not null default 'Stable',
-  add column if not exists updated_at timestamptz not null default now();
+  add column if not exists updated_at timestamptz not null default now(),
+  add constraint suppliers_quality_score_pct_check check (quality_score_pct between 0 and 100);
 
 update public.suppliers
-set supplier_code = 'VND-' || upper(left(regexp_replace(name, '[^A-Za-z]', '', 'g'), 3))
+set supplier_code = 'VND-' || coalesce(nullif(upper(left(regexp_replace(name, '[^A-Za-z]', '', 'g'), 3)), ''), 'SUP')
   || '-' || lpad(nextval('public.supplier_master_id_seq')::text, 3, '0')
 where supplier_code is null;
 
@@ -102,25 +103,13 @@ for each row execute function public.set_supplier_master_updated_at();
 alter table public.supplier_offerings enable row level security;
 alter table public.supplier_quote_history enable row level security;
 
-revoke all on table public.supplier_offerings, public.supplier_quote_history from anon, authenticated;
+revoke all on table public.supplier_offerings, public.supplier_quote_history from public, anon, authenticated;
+revoke insert, update on table public.suppliers from authenticated;
 grant select on table public.supplier_offerings, public.supplier_quote_history to authenticated;
-grant insert, update on table public.supplier_offerings to authenticated;
 
 create policy supplier_offerings_select
 on public.supplier_offerings for select to authenticated
 using ((select private.has_permission('suppliers.view')));
-
-create policy supplier_offerings_insert
-on public.supplier_offerings for insert to authenticated
-with check (
-  (select private.has_permission('suppliers.create'))
-  or (select private.has_permission('suppliers.edit'))
-);
-
-create policy supplier_offerings_update
-on public.supplier_offerings for update to authenticated
-using ((select private.has_permission('suppliers.edit')))
-with check ((select private.has_permission('suppliers.edit')));
 
 create policy supplier_quote_history_select
 on public.supplier_quote_history for select to authenticated
@@ -179,7 +168,7 @@ begin
   if is_create then
     generated_number := nextval('public.supplier_master_id_seq');
     generated_id := 'SUP-' || lpad(generated_number::text, 4, '0');
-    generated_code := 'VND-' || upper(left(regexp_replace(coalesce(p_supplier->>'name', ''), '[^A-Za-z]', '', 'g'), 3))
+    generated_code := 'VND-' || coalesce(nullif(upper(left(regexp_replace(coalesce(p_supplier->>'name', ''), '[^A-Za-z]', '', 'g'), 3)), ''), 'SUP')
       || '-' || lpad(generated_number::text, 3, '0');
 
     insert into public.suppliers (
@@ -379,7 +368,7 @@ begin
   ) values (
     gen_random_uuid()::text, actor_id::text, coalesce(actor_name, 'Operator'),
     coalesce(actor_role, 'Unknown'), 'Supplier', supplier_row.id, action_value,
-    before_value, to_jsonb(supplier_row)
+    before_value, jsonb_build_object('supplier', to_jsonb(supplier_row), 'reason', nullif(trim(coalesce(p_reason, '')), ''))
   );
 
   return jsonb_build_object('supplierId', supplier_row.id, 'supplierCode', supplier_row.supplier_code);
