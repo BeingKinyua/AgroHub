@@ -204,6 +204,8 @@ interface BosContextValue {
   customers: CustomerInstitutionRecord[];
   orders: OrderRecord[];
   suppliers: SupplierRecord[];
+  suppliersLoading: boolean;
+  suppliersError: string | null;
   procurementOrders: ProcurementOrderRecord[];
   deliveries: DeliveryRunRecord[];
   invoices: InvoiceRecord[];
@@ -4820,6 +4822,8 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
         customers,
         orders,
         suppliers,
+        suppliersLoading,
+        suppliersError,
         procurementOrders,
         deliveries,
         invoices,
