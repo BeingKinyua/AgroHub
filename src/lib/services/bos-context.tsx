@@ -700,16 +700,10 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     useState<CustomerInstitutionRecord[]>(INITIAL_CUSTOMERS);
   const [orders, setOrders, currentOrders] = useBusinessRecords(INITIAL_ORDERS);
   const [suppliers, setSuppliers, currentSuppliers] = useBusinessRecords(
-    INITIAL_SUPPLIERS_WITH_OFFERINGS,
+    isDemoMode ? INITIAL_SUPPLIERS_WITH_OFFERINGS : [],
   );
-  const supplierSequence = useRef(
-    Math.max(
-      0,
-      ...INITIAL_SUPPLIERS.map((supplier) =>
-        Number(supplier.id.match(/^SUP-(\d+)$/)?.[1] ?? 0),
-      ),
-    ),
-  );
+  const [suppliersLoading, setSuppliersLoading] = useState(!isDemoMode);
+  const [suppliersError, setSuppliersError] = useState<string | null>(null);
   const [procurementOrders, setProcurementOrders, currentProcurementOrders] =
     useBusinessRecords(INITIAL_PROCUREMENT_ORDERS);
   const [deliveries, setDeliveries, currentDeliveries] =
@@ -871,6 +865,45 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
       .finally(() => {
         if (active) setProductsLoading(false);
       });
+    return () => { active = false; };
+  }, [auth.isInitialized, currentUser?.id, isDemoMode]);
+
+  useEffect(() => {
+    if (isDemoMode) {
+      setSuppliers(() => INITIAL_SUPPLIERS_WITH_OFFERINGS);
+      setSuppliersLoading(false);
+      setSuppliersError(null);
+      return;
+    }
+    if (!auth.isInitialized) return;
+    if (!currentUser || !currentUser.permissions?.includes("suppliers.view")) {
+      setSuppliers(() => []);
+      setSuppliersLoading(false);
+      setSuppliersError(null);
+      return;
+    }
+    let active = true;
+    setSuppliers(() => []);
+    setSuppliersLoading(true);
+    setSuppliersError(null);
+    void fetch("/api/bos/suppliers")
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null);
+        if (!response.ok) {
+          const message = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : "Unable to load suppliers.";
+          throw new Error(message);
+        }
+        if (typeof body !== "object" || body === null || !("suppliers" in body) || !Array.isArray(body.suppliers)) throw new Error("The supplier response was invalid.");
+        return body.suppliers as SupplierRecord[];
+      })
+      .then((records) => { if (active) setSuppliers(() => records); })
+      .catch((error: unknown) => {
+        if (active) {
+          setSuppliers(() => []);
+          setSuppliersError(error instanceof Error ? error.message : "Unable to load suppliers.");
+        }
+      })
+      .finally(() => { if (active) setSuppliersLoading(false); });
     return () => { active = false; };
   }, [auth.isInitialized, currentUser?.id, isDemoMode]);
 
@@ -3515,298 +3548,88 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
-  // Supplier Operations (Create, Edit, Approve, Suspend, Contracts, Price List, Documents, Evaluations)
-  const createSupplier: BosContextValue["createSupplier"] = async (input) => {
-    if (!can("suppliers.create")) {
-      const msg =
-        "Access Denied: Your role lacks permission (suppliers.create) to register suppliers.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
+  // Supplier master data is persisted through the authenticated supplier API.
+  const persistSupplier = async (method: "POST" | "PATCH", supplierId: string | undefined, payload: unknown): Promise<{ ok: boolean; message: string; supplier?: SupplierRecord }> => {
+    const url = supplierId ? "/api/bos/suppliers?id=" + encodeURIComponent(supplierId) : "/api/bos/suppliers";
+    const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const message = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : "The supplier operation could not be completed.";
+      if (typeof body === "object" && body !== null && "committed" in body && body.committed === true) setSuppliersError(message);
+      return { ok: false, message };
     }
-    const name = input.name.trim();
-    if (!name) return { ok: false, message: "Enter a supplier name." };
-    if (!Number.isSafeInteger(input.leadTimeDays) || input.leadTimeDays < 0) {
-      return { ok: false, message: "Enter a whole, nonnegative lead time." };
-    }
-    const nextNum = supplierSequence.current + 1;
-    const supplierId = `SUP-${String(nextNum).padStart(2, "0")}`;
-    const code = `VND-${name.slice(0, 3).toUpperCase()}-${String(nextNum).padStart(3, "0")}`;
-    const result = reconcileSupplierOfferings(input.suppliedProducts ?? [], {
-      supplierId,
-      catalog: currentProducts.current,
-      leadTimeDays: input.leadTimeDays,
-      recordedAt: new Date().toISOString(),
-      recordedBy: currentUser?.fullName,
-      reason: "Initial supplier quote",
-    });
-    if (result.ok === false) return result;
-    const suppliedProducts = result.offerings;
-    supplierSequence.current = nextNum;
-
-    const newSupplier: SupplierRecord = {
-      id: supplierId,
-      code,
-      name,
-      category: input.category,
-      region: input.region,
-      contactPerson: input.contactPerson,
-      phone: input.phone,
-      email: input.email,
-      leadTimeDays: input.leadTimeDays,
-      paymentTerms: input.paymentTerms,
-      paymentDetails: input.paymentDetails,
-      payableBalanceKes: 0,
-      qualityScorePct: 95.0,
-      recentPriceTrend: "Stable",
-      status: "Under Review",
-      suppliedProducts,
-      contracts: [],
-      documents: [],
-      evaluations: [],
-    };
-    setSuppliers((prev) => [newSupplier, ...prev]);
-    appendAudit(
-      "Suppliers",
-      code,
-      "Registered New Vendor (Under Review)",
-      "None",
-      `${newSupplier.name} (${newSupplier.region}) · Linked Products: ${suppliedProducts.length}`,
-    );
-    pushToast({
-      title: "Supplier Registered",
-      description: `${newSupplier.name} registered with ${suppliedProducts.length} supplied product(s).`,
-      tone: "success",
-    });
-    return {
-      ok: true,
-      message: `Supplier ${newSupplier.name} registered successfully.`,
-      supplier: newSupplier,
-    };
+    const supplier = typeof body === "object" && body !== null && "supplier" in body ? body.supplier as SupplierRecord : undefined;
+    if (supplier) setSuppliers((previous) => previous.some((item) => item.id === supplier.id) ? previous.map((item) => item.id === supplier.id ? supplier : item) : [supplier, ...previous]);
+    setSuppliersError(null);
+    return { ok: true, message: "Supplier saved successfully.", supplier };
   };
 
-  const updateSupplier: BosContextValue["updateSupplier"] = async (
-    id,
-    updates,
-  ) => {
-    if (!can("suppliers.edit")) {
-      const msg =
-        "Access Denied: Your role lacks permission (suppliers.edit) to edit supplier details.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = currentSuppliers.current.find(
-      (supplier) => supplier.id === id,
-    );
-    if (!target) return { ok: false, message: "Supplier not found." };
+  const createSupplier: BosContextValue["createSupplier"] = async (input) => {
+    if (!can("suppliers.create")) return { ok: false, message: "Access Denied: Your role lacks permission (suppliers.create) to register suppliers." };
+    const name = input.name.trim();
+    if (!name) return { ok: false, message: "Enter a supplier name." };
+    if (!Number.isSafeInteger(input.leadTimeDays) || input.leadTimeDays < 0) return { ok: false, message: "Enter a whole, nonnegative lead time." };
+    const reconciled = reconcileSupplierOfferings(input.suppliedProducts ?? [], { supplierId: "pending", catalog: currentProducts.current, leadTimeDays: input.leadTimeDays, recordedAt: new Date().toISOString(), recordedBy: currentUser?.fullName, reason: "Initial supplier quote" });
+    if (reconciled.ok === false) return reconciled;
+    const result = await persistSupplier("POST", undefined, { supplier: { ...input, name }, offerings: reconciled.offerings });
+    if (!result.ok || !result.supplier) return { ok: false, message: result.message };
+    pushToast({ title: "Supplier Registered", description: result.supplier.name + " registered with " + result.supplier.suppliedProducts.length + " supplied product(s).", tone: "success" });
+    return { ok: true, message: "Supplier " + result.supplier.name + " registered successfully.", supplier: result.supplier };
+  };
 
+  const updateSupplier: BosContextValue["updateSupplier"] = async (id, updates) => {
+    if (!can("suppliers.edit")) return { ok: false, message: "Access Denied: Your role lacks permission (suppliers.edit) to edit supplier details." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === id);
+    if (!target) return { ok: false, message: "Supplier not found." };
     const { suppliedProducts, ...details } = updates;
     const name = details.name?.trim() ?? target.name;
     const leadTimeDays = details.leadTimeDays ?? target.leadTimeDays;
     if (!name) return { ok: false, message: "Enter a supplier name." };
-    if (!Number.isSafeInteger(leadTimeDays) || leadTimeDays < 0) {
-      return { ok: false, message: "Enter a whole, nonnegative lead time." };
+    if (!Number.isSafeInteger(leadTimeDays) || leadTimeDays < 0) return { ok: false, message: "Enter a whole, nonnegative lead time." };
+    let offerings: SupplierRecord["suppliedProducts"] | undefined;
+    if (suppliedProducts) {
+      const reconciled = reconcileSupplierOfferings(suppliedProducts, { supplierId: target.id, catalog: currentProducts.current, existing: target.suppliedProducts, retired: target.retiredSuppliedProducts, leadTimeDays, recordedAt: new Date().toISOString(), recordedBy: currentUser?.fullName, reason: "Supplier offering updated" });
+      if (reconciled.ok === false) return reconciled;
+      offerings = reconciled.offerings;
     }
-    const result =
-      suppliedProducts &&
-      reconcileSupplierOfferings(suppliedProducts, {
-        supplierId: target.id,
-        catalog: currentProducts.current,
-        existing: target.suppliedProducts,
-        retired: target.retiredSuppliedProducts,
-        leadTimeDays,
-        recordedAt: new Date().toISOString(),
-        recordedBy: currentUser?.fullName,
-        reason: "Supplier offering updated",
-      });
-    if (result?.ok === false) return result;
-    const changes: Partial<SupplierRecord> = {
-      ...details,
-      name,
-      leadTimeDays,
-      ...(result && {
-        suppliedProducts: result.offerings,
-        retiredSuppliedProducts: result.retired,
-      }),
-    };
-    for (const offering of result?.offerings ?? []) {
-      const prior = target.suppliedProducts.find(
-        (item) => item.productId === offering.productId,
-      );
-      if (
-        !prior ||
-        (prior.unit === offering.unit &&
-          prior.currentCostKes === offering.currentCostKes)
-      )
-        continue;
-      const changePercent = Math.round(
-        (offering.currentCostKes / prior.currentCostKes - 1) * 100,
-      );
-      if (prior.unit !== offering.unit || !Number.isFinite(changePercent))
-        changes.recentPriceTrend = "Price Review Needed";
-      else if (changePercent > 0)
-        changes.recentPriceTrend = `Increased +${changePercent}%`;
-      else if (changePercent < 0)
-        changes.recentPriceTrend = `Decreased ${changePercent}%`;
-      else changes.recentPriceTrend = "Stable";
-      break;
-    }
-    const updated = { ...target, ...changes };
-    setSuppliers((prev) =>
-      prev.map((supplier) =>
-        supplier.id === id ? { ...supplier, ...changes } : supplier,
-      ),
-    );
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Updated Supplier Profile",
-      `${target.name} · Terms: ${target.paymentTerms} · Lead: ${target.leadTimeDays}d`,
-      `${updated.name} · Terms: ${updated.paymentTerms} · Lead: ${updated.leadTimeDays}d`,
-    );
-    pushToast({
-      title: "Supplier Details Updated",
-      description: `${updated.name} records updated successfully.`,
-      tone: "success",
-    });
-    return { ok: true, message: `Supplier ${updated.name} updated.` };
+    const result = await persistSupplier("PATCH", id, { supplier: { ...details, name, leadTimeDays }, ...(offerings && { offerings }) });
+    if (!result.ok) return { ok: false, message: result.message };
+    pushToast({ title: "Supplier Details Updated", description: (result.supplier?.name ?? target.name) + " records updated successfully.", tone: "success" });
+    return { ok: true, message: "Supplier " + (result.supplier?.name ?? target.name) + " updated." };
   };
 
-  const approveSupplier: BosContextValue["approveSupplier"] = async (
-    id,
-    comment,
-  ) => {
-    if (
-      !can("suppliers.approve") &&
-      !can("procurement.approve") &&
-      !can("approvals.approve") &&
-      !can("suppliers.edit")
-    ) {
-      const msg =
-        "Access Denied: Your role lacks permission to approve supplier onboardings.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = suppliers.find((s) => s.id === id);
+  const transitionSupplier = async (id: string, payload: { action: "approve"; comment?: string } | { action: "suspend"; reason: string } | { action: "reactivate" } | { action: "archive" } | { action: "restore" }) => persistSupplier("PATCH", id, payload);
+
+  const approveSupplier: BosContextValue["approveSupplier"] = async (id, comment) => {
+    if (!can("suppliers.approve") && !can("procurement.approve") && !can("approvals.approve") && !can("suppliers.edit")) return { ok: false, message: "Access Denied: Your role lacks permission to approve supplier onboardings." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === id);
     if (!target) return { ok: false, message: "Supplier not found." };
-
-    const updated: SupplierRecord = {
-      ...target,
-      status: "Active",
-      suspendedReason: undefined,
-    };
-    setSuppliers((prev) => prev.map((s) => (s.id === id ? updated : s)));
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Approved Supplier Onboarding",
-      target.status,
-      `Active · Approved by ${currentUser?.fullName || "Operator"} (${comment || "Governance sign-off"})`,
-    );
-    pushToast({
-      title: "Supplier Approved",
-      description: `${target.name} is now authorized for purchase requisitions and purchase orders.`,
-      tone: "success",
-    });
-    return { ok: true, message: `${target.name} approved and activated.` };
+    const result = await transitionSupplier(id, { action: "approve", comment });
+    if (!result.ok) return result;
+    pushToast({ title: "Supplier Approved", description: target.name + " is now authorized for purchase requisitions and purchase orders.", tone: "success" });
+    return { ok: true, message: target.name + " approved and activated." };
   };
 
-  const suspendSupplier: BosContextValue["suspendSupplier"] = async (
-    id,
-    reason,
-  ) => {
-    if (
-      !can("suppliers.suspend") &&
-      !can("suppliers.edit") &&
-      !can("procurement.approve") &&
-      !can("approvals.approve")
-    ) {
-      const msg =
-        "Access Denied: Your role lacks permission to suspend supplier accounts.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = suppliers.find((s) => s.id === id);
+  const suspendSupplier: BosContextValue["suspendSupplier"] = async (id, reason) => {
+    if (!can("suppliers.suspend") && !can("suppliers.edit") && !can("procurement.approve") && !can("approvals.approve")) return { ok: false, message: "Access Denied: Your role lacks permission to suspend supplier accounts." };
+    if (!reason.trim()) return { ok: false, message: "A suspension reason is required." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === id);
     if (!target) return { ok: false, message: "Supplier not found." };
-
-    const updated: SupplierRecord = {
-      ...target,
-      status: "Suspended",
-      suspendedReason: reason,
-    };
-    setSuppliers((prev) => prev.map((s) => (s.id === id ? updated : s)));
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Suspended Vendor Account",
-      target.status,
-      `Suspended · Reason: ${reason} (by ${currentUser?.fullName || "Operator"})`,
-    );
-    pushToast({
-      title: "Supplier Suspended",
-      description: `${target.name} placed on operational suspension. Purchase orders halted.`,
-      tone: "warning",
-    });
-    return { ok: true, message: `${target.name} has been suspended.` };
+    const result = await transitionSupplier(id, { action: "suspend", reason });
+    if (!result.ok) return result;
+    pushToast({ title: "Supplier Suspended", description: target.name + " placed on operational suspension. Purchase orders halted.", tone: "warning" });
+    return { ok: true, message: target.name + " has been suspended." };
   };
 
-  const reactivateSupplier: BosContextValue["reactivateSupplier"] = async (
-    id,
-  ) => {
-    if (
-      !can("suppliers.suspend") &&
-      !can("suppliers.edit") &&
-      !can("procurement.approve") &&
-      !can("approvals.approve")
-    ) {
-      const msg =
-        "Access Denied: Your role lacks permission to reinstate supplier accounts.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = suppliers.find((s) => s.id === id);
+  const reactivateSupplier: BosContextValue["reactivateSupplier"] = async (id) => {
+    if (!can("suppliers.suspend") && !can("suppliers.edit") && !can("procurement.approve") && !can("approvals.approve")) return { ok: false, message: "Access Denied: Your role lacks permission to reinstate supplier accounts." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === id);
     if (!target) return { ok: false, message: "Supplier not found." };
-
-    const updated: SupplierRecord = {
-      ...target,
-      status: "Active",
-      suspendedReason: undefined,
-    };
-    setSuppliers((prev) => prev.map((s) => (s.id === id ? updated : s)));
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Reinstated Vendor Account",
-      "Suspended",
-      `Active (Reinstated by ${currentUser?.fullName || "Operator"})`,
-    );
-    pushToast({
-      title: "Supplier Reinstated",
-      description: `${target.name} is now restored to Active supply status.`,
-      tone: "success",
-    });
-    return { ok: true, message: `${target.name} reinstated.` };
+    const result = await transitionSupplier(id, { action: "reactivate" });
+    if (!result.ok) return result;
+    pushToast({ title: "Supplier Reinstated", description: target.name + " is now restored to Active supply status.", tone: "success" });
+    return { ok: true, message: target.name + " reinstated." };
   };
-
   const addSupplierContract: BosContextValue["addSupplierContract"] = async (
     supplierId,
     contractInput,
@@ -4202,135 +4025,35 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, message: persisted.data.message };
   };
 
-  const archiveSupplier: BosContextValue["archiveSupplier"] = async (
-    supplierId,
-  ) => {
-    if (!can("suppliers.edit") && !can("suppliers.suspend")) {
-      const msg =
-        "Access Denied: Your role lacks permission to archive suppliers.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = suppliers.find((s) => s.id === supplierId);
+  const archiveSupplier: BosContextValue["archiveSupplier"] = async (supplierId) => {
+    if (!can("suppliers.edit") && !can("suppliers.suspend")) return { ok: false, message: "Access Denied: Your role lacks permission to archive suppliers." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === supplierId);
     if (!target) return { ok: false, message: "Supplier not found." };
-
-    const updated: SupplierRecord = {
-      ...target,
-      isArchived: true,
-      archivedAt: new Date().toISOString(),
-    };
-    setSuppliers((prev) =>
-      prev.map((s) => (s.id === supplierId ? updated : s)),
-    );
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Archived Supplier",
-      target.status,
-      `${target.status} (Archived)`,
-    );
-    pushToast({
-      title: "Supplier Archived",
-      description: `${target.name} has been archived.`,
-      tone: "info",
-    });
-    return { ok: true, message: `${target.name} archived.` };
+    const result = await transitionSupplier(supplierId, { action: "archive" });
+    if (!result.ok) return result;
+    pushToast({ title: "Supplier Archived", description: target.name + " has been archived.", tone: "info" });
+    return { ok: true, message: target.name + " archived." };
   };
 
-  const restoreSupplier: BosContextValue["restoreSupplier"] = async (
-    supplierId,
-  ) => {
-    if (!can("suppliers.edit")) {
-      const msg =
-        "Access Denied: Your role lacks permission to restore suppliers.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = suppliers.find((s) => s.id === supplierId);
+  const restoreSupplier: BosContextValue["restoreSupplier"] = async (supplierId) => {
+    if (!can("suppliers.edit")) return { ok: false, message: "Access Denied: Your role lacks permission to restore suppliers." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === supplierId);
     if (!target) return { ok: false, message: "Supplier not found." };
-
-    // Preserving governance status: Restoring an archived supplier must not automatically approve
-    // or reactivate a supplier who was previously suspended or under review.
-    const updated: SupplierRecord = {
-      ...target,
-      isArchived: false,
-      archivedAt: undefined,
-    };
-    setSuppliers((prev) =>
-      prev.map((s) => (s.id === supplierId ? updated : s)),
-    );
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Restored Supplier from Archive",
-      "Archived",
-      target.status,
-    );
-    pushToast({
-      title: "Supplier Restored",
-      description: `${target.name} restored from archive (Status: ${target.status}).`,
-      tone: "success",
-    });
-    return { ok: true, message: `${target.name} restored.` };
+    const result = await transitionSupplier(supplierId, { action: "restore" });
+    if (!result.ok) return result;
+    pushToast({ title: "Supplier Restored", description: target.name + " restored from archive (Status: " + target.status + ").", tone: "success" });
+    return { ok: true, message: target.name + " restored." };
   };
 
-  const deleteSupplier: BosContextValue["deleteSupplier"] = async (
-    supplierId,
-  ) => {
-    if (!can("suppliers.edit")) {
-      const msg =
-        "Access Denied: Your role lacks permission to delete suppliers.";
-      pushToast({
-        title: "Authorization Required",
-        description: msg,
-        tone: "warning",
-      });
-      return { ok: false, message: msg };
-    }
-    const target = suppliers.find((s) => s.id === supplierId);
+  const deleteSupplier: BosContextValue["deleteSupplier"] = async (supplierId) => {
+    if (!can("suppliers.edit")) return { ok: false, message: "Access Denied: Your role lacks permission to delete suppliers." };
+    const target = currentSuppliers.current.find((supplier) => supplier.id === supplierId);
     if (!target) return { ok: false, message: "Supplier not found." };
-
-    const hasProcurement = procurementOrders.some(
-      (p) => p.supplierId === supplierId,
-    );
-    const hasPayables = supplierPayables.some(
-      (p) => p.supplierId === supplierId,
-    );
-
-    if (hasProcurement || hasPayables) {
-      const msg = `Cannot permanently delete supplier: ${target.name} has associated purchase orders or payables ledger records. Please Archive or Suspend instead.`;
-      pushToast({
-        title: "Deletion Prohibited",
-        description: msg,
-        tone: "error",
-      });
-      return { ok: false, message: msg };
-    }
-
-    setSuppliers((prev) => prev.filter((s) => s.id !== supplierId));
-    appendAudit(
-      "Suppliers",
-      target.code,
-      "Permanently Deleted Supplier",
-      target.status,
-      "Deleted",
-    );
-    pushToast({
-      title: "Supplier Deleted",
-      description: `${target.name} was removed from the directory.`,
-      tone: "info",
-    });
-    return { ok: true, message: "Supplier deleted successfully." };
+    const hasProcurement = currentProcurementOrders.current.some((po) => po.supplierId === supplierId);
+    const hasPayables = currentSupplierPayables.current.some((payable) => payable.supplierId === supplierId);
+    if (hasProcurement || hasPayables || target.suppliedProducts.length > 0 || (target.retiredSuppliedProducts?.length ?? 0) > 0) return { ok: false, message: "Cannot permanently delete " + target.name + ": supplier history or linked product offerings exist. Archive the supplier instead." };
+    return { ok: false, message: "Permanent supplier deletion is disabled to preserve the audit trail. Archive this supplier instead." };
   };
-
   const addSupplierProduct: BosContextValue["addSupplierProduct"] = async (
     supplierId,
     item,
