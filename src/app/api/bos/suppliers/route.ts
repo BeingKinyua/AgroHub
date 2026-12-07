@@ -219,7 +219,7 @@ export async function PATCH(request: NextRequest) {
 
   const transition = transitionSchema.safeParse(raw);
   if (transition.success) {
-    const permissions = transition.data.action === "archive" || transition.data.action === "restore"
+    const permissions: PermissionKey[] = transition.data.action === "archive" || transition.data.action === "restore"
       ? ["suppliers.edit"]
       : transition.data.action === "approve"
         ? ["suppliers.approve", "procurement.approve", "approvals.approve", "suppliers.edit"]
