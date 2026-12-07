@@ -37,9 +37,11 @@ const createSchema = z.object({
 }).strict();
 
 const updateSchema = z.object({
-  supplier: supplierSchema.partial().refine((value) => Object.keys(value).length > 0),
+  supplier: supplierSchema.partial(),
   offerings: z.array(offeringSchema).max(500).optional(),
-}).strict();
+}).strict().refine((value) => Object.keys(value.supplier).length > 0 || value.offerings !== undefined, {
+  message: "Provide supplier details or a supplier offering update.",
+});
 
 const transitionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve"), comment: z.string().trim().max(1000).optional() }).strict(),
