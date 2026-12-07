@@ -71,6 +71,7 @@ create table if not exists public.supplier_quote_history (
   unit text not null check (unit in ('kilograms', 'pieces', 'bunches', 'dozens', 'packs', 'bags')),
   reason text,
   recorded_by uuid references auth.users(id),
+  recorded_by_name text,
   recorded_at timestamptz not null default now()
 );
 
@@ -221,7 +222,7 @@ begin
     returning * into supplier_row;
   end if;
 
-  if jsonb_array_length(coalesce(p_offerings, '[]'::jsonb)) > 0 then
+  if p_offerings is not null then
     for offering in select value from jsonb_array_elements(p_offerings)
     loop
       if nullif(offering->>'productId', '') is null
@@ -277,11 +278,11 @@ begin
 
       if previous_cost is null or previous_cost <> offering_row.current_cost_kes or previous_unit is distinct from offering_row.unit then
         insert into public.supplier_quote_history (
-          supplier_offering_id, price_kes, unit, reason, recorded_by
+          supplier_offering_id, price_kes, unit, reason, recorded_by, recorded_by_name
         ) values (
           offering_row.id, offering_row.current_cost_kes, offering_row.unit,
           nullif(trim(coalesce(offering->>'quoteReason', '')), ''),
-          actor_id
+          actor_id, actor_name
         );
       end if;
     end loop;
