@@ -85,7 +85,10 @@ begin
   where id = v_request.supplier_id
   for share;
 
-  if not found or v_supplier.status <> 'Active' or v_supplier.archived_at is not null then
+  if not found then
+    raise exception using errcode = '22023', message = 'The supplier no longer exists.';
+  end if;
+  if v_supplier.status <> 'Active' or v_supplier.archived_at is not null then
     raise exception using errcode = '22023', message = 'The supplier is no longer active and eligible for purchasing.';
   end if;
 
@@ -248,7 +251,10 @@ begin
     from public.orders
     where id = v_customer_order_id
     for share;
-    if not found or v_order.status not in ('Confirmed', 'Picking', 'Partially Fulfilled') then
+    if not found then
+      raise exception using errcode = 'P0002', message = 'Customer order not found.';
+    end if;
+    if v_order.status not in ('Confirmed', 'Picking', 'Partially Fulfilled') then
       raise exception using errcode = '22023', message = 'Select a confirmed customer order with open fulfilment.';
     end if;
   else
@@ -268,7 +274,10 @@ begin
   from public.suppliers
   where id = nullif(trim(p_payload->>'supplier_id'), '')
   for share;
-  if not found or v_supplier.status <> 'Active' or v_supplier.archived_at is not null then
+  if not found then
+    raise exception using errcode = 'P0002', message = 'Supplier not found.';
+  end if;
+  if v_supplier.status <> 'Active' or v_supplier.archived_at is not null then
     raise exception using errcode = '22023', message = 'Choose an active, non-archived supplier.';
   end if;
 
@@ -307,8 +316,10 @@ begin
       and not so.is_retired
     for share of so, p;
 
-    if not found
-       or v_offer.availability = 'Unavailable'
+    if not found then
+      raise exception using errcode = '22023', message = 'The selected product is not offered by this supplier.';
+    end if;
+    if v_offer.availability = 'Unavailable'
        or v_offer.product_status <> 'Active'
        or v_offer.product_archived_at is not null
        or v_offer.product_unit <> v_offer.offering_unit then
@@ -604,7 +615,10 @@ begin
      or length(trim(p_idempotency_key)) > 160 then
     raise exception using errcode = '22023', message = 'A valid receipt idempotency key is required.';
   end if;
-  if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0 then
+  if jsonb_typeof(p_lines) <> 'array' then
+    raise exception using errcode = '22023', message = 'Receipt lines must be an array.';
+  end if;
+  if jsonb_array_length(p_lines) = 0 then
     raise exception using errcode = '22023', message = 'Enter at least one accepted purchase line.';
   end if;
 
@@ -707,7 +721,10 @@ begin
     from public.products
     where id = v_po_line.product_id
     for share;
-    if not found or v_product.status <> 'Active' or v_product.archived_at is not null then
+    if not found then
+      raise exception using errcode = '23503', message = 'A purchase-order product no longer exists.';
+    end if;
+    if v_product.status <> 'Active' or v_product.archived_at is not null then
       raise exception using errcode = '22023', message = 'A purchase-order product is no longer active.';
     end if;
 
