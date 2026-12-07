@@ -3553,7 +3553,12 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
   // Supplier master data is persisted through the authenticated supplier API.
   const persistSupplier = async (method: "POST" | "PATCH", supplierId: string | undefined, payload: unknown): Promise<{ ok: boolean; message: string; supplier?: SupplierRecord }> => {
     const url = supplierId ? "/api/bos/suppliers?id=" + encodeURIComponent(supplierId) : "/api/bos/suppliers";
-    const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    let response: Response;
+    try {
+      response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    } catch {
+      return { ok: false, message: "The supplier service could not be reached. Check your connection and retry." };
+    }
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const message = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : "The supplier operation could not be completed.";
@@ -3573,7 +3578,8 @@ export function BosProvider({ children }: { children: React.ReactNode }) {
     if (!Number.isSafeInteger(input.leadTimeDays) || input.leadTimeDays < 0) return { ok: false, message: "Enter a whole, nonnegative lead time." };
     const reconciled = reconcileSupplierOfferings(input.suppliedProducts ?? [], { supplierId: "pending", catalog: currentProducts.current, leadTimeDays: input.leadTimeDays, recordedAt: new Date().toISOString(), recordedBy: currentUser?.fullName, reason: "Initial supplier quote" });
     if (reconciled.ok === false) return reconciled;
-    const result = await persistSupplier("POST", undefined, { supplier: { ...input, name }, offerings: reconciled.offerings });
+    const { suppliedProducts: _suppliedProducts, ...supplierDetails } = input;
+    const result = await persistSupplier("POST", undefined, { supplier: { ...supplierDetails, name }, offerings: reconciled.offerings });
     if (!result.ok || !result.supplier) return { ok: false, message: result.message };
     pushToast({ title: "Supplier Registered", description: result.supplier.name + " registered with " + result.supplier.suppliedProducts.length + " supplied product(s).", tone: "success" });
     return { ok: true, message: "Supplier " + result.supplier.name + " registered successfully.", supplier: result.supplier };
