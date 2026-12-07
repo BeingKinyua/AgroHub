@@ -131,8 +131,9 @@ function SupplierWorkspace() {
   const [contractsOpen, setContractsOpen] = useState(false);
   const [documentsOpen, setDocumentsOpen] = useState(false);
   const [evaluationOpen, setEvaluationOpen] = useState(false);
-  // View mode tab: directory or accounts payable ledger
-  const viewTab = searchParams.get('tab') === 'payables' ? 'payables' : 'directory';
+  // Top-level supplier workspace: metrics, directory, or accounts payable.
+  const requestedView = searchParams.get('tab');
+  const viewTab = requestedView === 'stats' || requestedView === 'payables' ? requestedView : 'directory';
 
   // Payment Recording State
   const [paymentPayable, setPaymentPayable] = useState<SupplierPayableRecord | null>(null);
@@ -415,6 +416,7 @@ function SupplierWorkspace() {
             )}
           />
           <FeedbackBanner message={feedback?.msg || null} type={feedback?.type} onDismiss={() => setFeedback(null)} />
+          {viewTab === 'stats' && (
           <section aria-label="Supplier network overview" className="space-y-4">
             <div className="bento-metrics">
               <KPI label="Active suppliers" value={String(suppliers.filter((supplier) => !supplier.isArchived && supplier.status === 'Active').length)} />
@@ -424,11 +426,16 @@ function SupplierWorkspace() {
             </div>
             <ModuleChart title="Received spend by supplier" subtitle="Top suppliers by recorded receipt value · commitments excluded" data={supplierSpend} xKey="supplier" series={[{ key: 'spend', label: 'Received (KES)' }]} layout="vertical" />
           </section>
+          )}
           <nav aria-label="Suppliers workspace" className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-2">
-            {([{ id: 'directory', label: 'Directory' }, { id: 'payables', label: 'Payables' }] as const).map((view) => (
+            {([
+              { id: 'stats', label: 'Stats' },
+              { id: 'directory', label: 'Directory' },
+              { id: 'payables', label: 'Payables' },
+            ] as const).map((view) => (
               <Link
                 key={view.id}
-                href={view.id === 'payables' ? '/suppliers?tab=payables' : '/suppliers'}
+                href={`/suppliers?tab=${view.id}`}
                 aria-current={viewTab === view.id ? 'page' : undefined}
                 className="ui-tab"
               >
