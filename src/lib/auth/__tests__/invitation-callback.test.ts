@@ -5,19 +5,20 @@ import { getInvitationCallbackUrl } from "../invitation-callback";
 const keys = ["APP_URL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL", "NODE_ENV"] as const;
 
 function withEnvironment(values: Partial<Record<(typeof keys)[number], string>>, run: () => void) {
-  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const env = process.env as Record<string, string | undefined>;
+  const previous = Object.fromEntries(keys.map((key) => [key, env[key]]));
   for (const key of keys) {
     const value = values[key];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
+    if (value === undefined) delete env[key];
+    else env[key] = value;
   }
   try {
     run();
   } finally {
     for (const key of keys) {
       const value = previous[key];
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) delete env[key];
+      else env[key] = value;
     }
   }
 }
