@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { authorizeServerOperation } from "@/lib/auth/authorize-server-operation";
+import { getCurrentOperator } from "@/lib/auth/server-identity";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const unitSchema = z.enum(["kilograms", "pieces", "bunches", "dozens", "packs", "bags"]);
 const offeringSchema = z.object({
@@ -84,6 +86,7 @@ type SupplierRow = {
       reason: string | null;
       recorded_at: string;
       recorded_by: string | null;
+      recorded_by_name: string | null;
     }>;
   }>;
 };
@@ -109,7 +112,7 @@ function mapSupplier(row: SupplierRow) {
       .sort((a, b) => a.recorded_at.localeCompare(b.recorded_at))
       .map((quote) => ({
         recordedAt: quote.recorded_at,
-        recordedBy: quote.recorded_by ?? undefined,
+        recordedBy: quote.recorded_by_name ?? quote.recorded_by ?? undefined,
         priceKes: Number(quote.price_kes),
         unit: quote.unit,
         reason: quote.reason ?? undefined,
@@ -155,13 +158,20 @@ function apiError(error: { code?: string; message?: string } | null, fallback: s
 async function loadSupplier(supabase: Awaited<ReturnType<typeof import("@/lib/supabase/server").createSupabaseServerClient>>, id: string) {
   const { data, error } = await supabase
     .from("suppliers")
-    .select("*, supplier_offerings(*, supplier_quote_history(price_kes, unit, reason, recorded_at, recorded_by))")
+    .select("*, supplier_offerings(*, supplier_quote_history(price_kes, unit, reason, recorded_at, recorded_by, recorded_by_name))")
     .eq("id", id)
     .maybeSingle();
   if (error) return { data: null, error };
   return { data: data ? mapSupplier(data as unknown as SupplierRow) : null, error: null };
 }
 
+async function authorizeAnySupplierPermission(permissions: string[]) {
+  const operator = await getCurrentOperator();
+  if (operator.ok === false) return { ok: false as const, status: operator.status, error: operator.error };
+  const granted = operator.profile.permissions ?? [];
+  if (!permissions.some((permission) => granted.includes(permission))) return { ok: false as const, status: 403 as const, error: "The operator lacks the required supplier permission." };
+  return { ok: true as const, operator, supabase: await createSupabaseServerClient() };
+}
 export async function GET(request: NextRequest) {
   const authorization = await authorizeServerOperation("suppliers.view");
   if (authorization.ok === false) return NextResponse.json({ ok: false, error: authorization.error }, { status: authorization.status });
@@ -169,7 +179,7 @@ export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id")?.trim();
   let query = authorization.supabase
     .from("suppliers")
-    .select("*, supplier_offerings(*, supplier_quote_history(price_kes, unit, reason, recorded_at, recorded_by))");
+    .select("*, supplier_offerings(*, supplier_quote_history(price_kes, unit, reason, recorded_at, recorded_by, recorded_by_name))");
   if (id) query = query.eq("id", id);
   const { data, error } = await query.order("created_at", { ascending: false });
   if (error) return apiError(error, "Unable to retrieve suppliers.");
@@ -205,10 +215,12 @@ export async function PATCH(request: NextRequest) {
 
   const transition = transitionSchema.safeParse(raw);
   if (transition.success) {
-    const permission = transition.data.action === "archive" || transition.data.action === "restore"
-      ? "suppliers.edit"
-      : transition.data.action === "approve" ? "suppliers.approve" : "suppliers.suspend";
-    const authorization = await authorizeServerOperation(permission);
+    const permissions = transition.data.action === "archive" || transition.data.action === "restore"
+      ? ["suppliers.edit"]
+      : transition.data.action === "approve"
+        ? ["suppliers.approve", "procurement.approve", "approvals.approve", "suppliers.edit"]
+        : ["suppliers.suspend", "suppliers.edit", "procurement.approve", "approvals.approve"];
+    const authorization = await authorizeAnySupplierPermission(permissions);
     if (authorization.ok === false) return NextResponse.json({ ok: false, error: authorization.error }, { status: authorization.status });
     const status = transition.data.action === "approve" || transition.data.action === "reactivate" ? "Active"
       : transition.data.action === "suspend" ? "Suspended" : null;
