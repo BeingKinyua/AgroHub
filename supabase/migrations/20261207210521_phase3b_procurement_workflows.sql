@@ -949,8 +949,12 @@ begin
   if v_actor is null or not private.is_active_user() then
     raise exception using errcode = '42501', message = 'Active authentication is required.';
   end if;
-  if not (private.has_permission('procurement.approve') or private.has_permission('approvals.approve')) then
-    raise exception using errcode = '42501', message = 'Missing procurement approval permission.';
+  if not (
+    private.has_permission('procurement.create')
+    or private.has_permission('procurement.approve')
+    or private.has_permission('approvals.approve')
+  ) then
+    raise exception using errcode = '42501', message = 'Missing procurement permission to close this purchase balance.';
   end if;
   if v_reason is null then
     raise exception using errcode = '22023', message = 'A reason is required to close the remaining purchase quantity.';
