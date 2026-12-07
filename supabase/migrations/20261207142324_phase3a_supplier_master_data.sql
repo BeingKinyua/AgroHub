@@ -281,7 +281,7 @@ begin
           supplier_offering_id, price_kes, unit, reason, recorded_by, recorded_by_name
         ) values (
           offering_row.id, offering_row.current_cost_kes, offering_row.unit,
-          nullif(trim(coalesce(offering->>'quoteReason', '')), ''),
+          nullif(trim(coalesce(offering->>'quoteReason', offering->>'priceChangeReason', '')), ''),
           actor_id, actor_name
         );
       end if;
