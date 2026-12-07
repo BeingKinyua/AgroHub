@@ -64,6 +64,22 @@ begin
     raise exception using errcode = '22023', message = 'Only an approved purchase request can be issued.';
   end if;
 
+  if exists (
+    select 1
+    from public.purchase_request_lines prl
+    join public.supplier_offerings so on so.id = prl.supplier_offering_id
+    join public.products p on p.id = prl.product_id
+    where prl.purchase_request_id = v_request.id
+      and (so.supplier_id <> v_request.supplier_id
+        or so.is_retired
+        or so.availability = 'Unavailable'
+        or p.status <> 'Active'
+        or p.archived_at is not null
+        or p.unit <> so.unit)
+  ) then
+    raise exception using errcode = '22023', message = 'One or more supplier offerings are no longer eligible. Review the request before issuing the purchase order.';
+  end if;
+
   select * into v_supplier
   from public.suppliers
   where id = v_request.supplier_id
@@ -193,10 +209,14 @@ begin
   if not private.has_permission('procurement.create') then
     raise exception using errcode = '42501', message = 'Missing procurement.create permission.';
   end if;
-  if jsonb_typeof(p_payload) <> 'object'
-     or jsonb_typeof(p_payload->'lines') <> 'array'
-     or jsonb_array_length(p_payload->'lines') = 0 then
-    raise exception using errcode = '22023', message = 'Provide a purchase destination and at least one purchase line.';
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception using errcode = '22023', message = 'Provide a valid purchase request object.';
+  end if;
+  if jsonb_typeof(p_payload->'lines') <> 'array' then
+    raise exception using errcode = '22023', message = 'Purchase request lines must be an array.';
+  end if;
+  if jsonb_array_length(p_payload->'lines') = 0 then
+    raise exception using errcode = '22023', message = 'Add at least one purchase line.';
   end if;
 
   v_purpose := p_payload->>'purpose';
@@ -213,6 +233,9 @@ begin
     raise exception using errcode = '22023', message = 'Enter a valid expected date.';
   end;
 
+  if v_expected_date is null then
+    raise exception using errcode = '22023', message = 'Enter a valid expected date.';
+  end if;
   if v_expected_date < (timezone('Africa/Nairobi', now()))::date then
     raise exception using errcode = '22023', message = 'Expected collection or receipt date cannot be in the past.';
   end if;
@@ -593,6 +616,16 @@ begin
     raise exception using errcode = 'P0002', message = 'Purchase order not found.';
   end if;
 
+  if v_po.purpose = 'Bulk Stock Procurement' then
+    if not (private.has_permission('inventory.receive') or private.has_permission('procurement.create') or private.has_permission('procurement.approve')) then
+      raise exception using errcode = '42501', message = 'Missing inventory.receive permission.';
+    end if;
+  else
+    if not (private.has_permission('procurement.create') or private.has_permission('procurement.approve') or private.has_permission('approvals.approve')) then
+      raise exception using errcode = '42501', message = 'Missing procurement receiving permission.';
+    end if;
+  end if;
+
   -- A replay with the same key returns the original receipt and payable.
   select * into v_existing
   from public.goods_receipts
@@ -619,16 +652,6 @@ begin
   end if;
   if p_receipt_date is null or p_receipt_date > v_today then
     raise exception using errcode = '22023', message = 'Enter a valid receipt date that is not in the future.';
-  end if;
-
-  if v_po.purpose = 'Bulk Stock Procurement' then
-    if not (private.has_permission('inventory.receive') or private.has_permission('procurement.create') or private.has_permission('procurement.approve')) then
-      raise exception using errcode = '42501', message = 'Missing inventory.receive permission.';
-    end if;
-  else
-    if not (private.has_permission('procurement.create') or private.has_permission('procurement.approve') or private.has_permission('approvals.approve')) then
-      raise exception using errcode = '42501', message = 'Missing procurement receiving permission.';
-    end if;
   end if;
 
   select * into v_supplier from public.suppliers where id = v_po.supplier_id;
