@@ -10,7 +10,7 @@ create sequence if not exists public.supplier_payable_number_seq;
 
 create table if not exists public.purchase_requests (
   id text primary key default ('PR-' || lpad(nextval('public.procurement_request_number_seq')::text, 6, '0')),
-  pr_number text not null unique default ('PR-' || lpad(nextval('public.procurement_request_number_seq')::text, 6, '0')),
+  pr_number text generated always as (id) stored unique,
   supplier_id text not null references public.suppliers(id) on delete restrict,
   supplier_name text not null,
   purpose text not null check (purpose in ('Direct Customer Fulfillment', 'Bulk Stock Procurement')),
@@ -66,6 +66,9 @@ create table if not exists public.purchase_request_lines (
   unique (purchase_request_id, product_id, customer_order_line_id)
 );
 
+create unique index if not exists purchase_request_lines_selection_uidx
+  on public.purchase_request_lines (purchase_request_id, product_id, coalesce(customer_order_line_id, ''));
+
 create index if not exists purchase_request_lines_request_idx
   on public.purchase_request_lines (purchase_request_id);
 create index if not exists purchase_request_lines_product_idx
@@ -73,7 +76,7 @@ create index if not exists purchase_request_lines_product_idx
 
 create table if not exists public.purchase_orders (
   id text primary key default ('PO-' || lpad(nextval('public.purchase_order_number_seq')::text, 6, '0')),
-  po_number text not null unique default ('PO-' || lpad(nextval('public.purchase_order_number_seq')::text, 6, '0')),
+  po_number text generated always as (id) stored unique,
   purchase_request_id text not null unique references public.purchase_requests(id) on delete restrict,
   supplier_id text not null references public.suppliers(id) on delete restrict,
   supplier_name text not null,
@@ -132,7 +135,7 @@ create index if not exists purchase_order_lines_product_idx
 
 create table if not exists public.goods_receipts (
   id text primary key default ('GRN-' || lpad(nextval('public.goods_receipt_number_seq')::text, 6, '0')),
-  receipt_number text not null unique default ('GRN-' || lpad(nextval('public.goods_receipt_number_seq')::text, 6, '0')),
+  receipt_number text generated always as (id) stored unique,
   purchase_order_id text not null references public.purchase_orders(id) on delete restrict,
   supplier_id text not null references public.suppliers(id) on delete restrict,
   receipt_date date not null,
@@ -165,6 +168,9 @@ create table if not exists public.goods_receipt_lines (
   created_at timestamptz not null default now()
 );
 
+create unique index if not exists goods_receipt_lines_receipt_po_line_uidx
+  on public.goods_receipt_lines (goods_receipt_id, purchase_order_line_id);
+
 create index if not exists goods_receipt_lines_receipt_idx
   on public.goods_receipt_lines (goods_receipt_id);
 create index if not exists goods_receipt_lines_po_line_idx
@@ -172,7 +178,7 @@ create index if not exists goods_receipt_lines_po_line_idx
 
 create table if not exists public.supplier_payables (
   id text primary key default ('AP-' || lpad(nextval('public.supplier_payable_number_seq')::text, 6, '0')),
-  payable_number text not null unique default ('AP-' || lpad(nextval('public.supplier_payable_number_seq')::text, 6, '0')),
+  payable_number text generated always as (id) stored unique,
   supplier_id text not null references public.suppliers(id) on delete restrict,
   supplier_name text not null,
   purchase_order_id text not null references public.purchase_orders(id) on delete restrict,
