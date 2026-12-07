@@ -79,6 +79,8 @@ function SupplierWorkspace() {
   const searchParams = useSearchParams();
   const {
     suppliers,
+    suppliersLoading,
+    suppliersError,
     products,
     procurementOrders,
     can,
@@ -443,6 +445,8 @@ function SupplierWorkspace() {
               </Link>
             ))}
           </nav>
+          {suppliersLoading && <p className="text-sm text-[var(--text-secondary)]" role="status">Loading supplier records…</p>}
+          {suppliersError && <div className="rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-sm text-[var(--status-danger-fg)]" role="alert">{suppliersError}</div>}
           {viewTab === 'directory' && (
             <section aria-label="Supplier directory" className="space-y-4">
               <div className="grid gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-sm sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
