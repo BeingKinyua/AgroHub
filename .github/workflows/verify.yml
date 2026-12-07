@@ -5,10 +5,12 @@ on:
     branches:
       - develop
       - feature/phase-2-authentication
+      - feature/phase-3-suppliers
   pull_request:
     branches:
       - develop
       - feature/phase-2-authentication
+      - feature/phase-3-suppliers
 
 permissions:
   contents: read
