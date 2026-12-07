@@ -418,17 +418,6 @@ function SupplierWorkspace() {
             )}
           />
           <FeedbackBanner message={feedback?.msg || null} type={feedback?.type} onDismiss={() => setFeedback(null)} />
-          {viewTab === 'stats' && (
-          <section aria-label="Supplier network overview" className="space-y-4">
-            <div className="bento-metrics">
-              <KPI label="Active suppliers" value={String(suppliers.filter((supplier) => !supplier.isArchived && supplier.status === 'Active').length)} />
-              <KPI label="Supplier network" value={String(suppliers.filter((supplier) => !supplier.isArchived).length)} sublabel="Current directory records" />
-              <KPI label="Open supplier payables" value={currency.format(totalApKes)} sublabel="Recorded payable balances" />
-              <KPI label="Receipts recorded" value={String([...procurementOrders].reduce((count, po) => count + (po.receipts?.length ?? 0), 0))} />
-            </div>
-            <ModuleChart title="Received spend by supplier" subtitle="Top suppliers by recorded receipt value · commitments excluded" data={supplierSpend} xKey="supplier" series={[{ key: 'spend', label: 'Received (KES)' }]} layout="vertical" />
-          </section>
-          )}
           <nav aria-label="Suppliers workspace" className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-2">
             {([
               { id: 'stats', label: 'Stats' },
@@ -445,6 +434,17 @@ function SupplierWorkspace() {
               </Link>
             ))}
           </nav>
+          {viewTab === 'stats' && (
+          <section aria-label="Supplier network overview" className="space-y-4">
+            <div className="bento-metrics">
+              <KPI label="Active suppliers" value={String(suppliers.filter((supplier) => !supplier.isArchived && supplier.status === 'Active').length)} />
+              <KPI label="Supplier network" value={String(suppliers.filter((supplier) => !supplier.isArchived).length)} sublabel="Current directory records" />
+              <KPI label="Open supplier payables" value={currency.format(totalApKes)} sublabel="Recorded payable balances" />
+              <KPI label="Receipts recorded" value={String([...procurementOrders].reduce((count, po) => count + (po.receipts?.length ?? 0), 0))} />
+            </div>
+            <ModuleChart title="Received spend by supplier" subtitle="Top suppliers by recorded receipt value · commitments excluded" data={supplierSpend} xKey="supplier" series={[{ key: 'spend', label: 'Received (KES)' }]} layout="vertical" />
+          </section>
+          )}
           {suppliersLoading && <p className="text-sm text-[var(--text-secondary)]" role="status">Loading supplier records…</p>}
           {suppliersError && <div className="rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-sm text-[var(--status-danger-fg)]" role="alert">{suppliersError}</div>}
           {viewTab === 'directory' && (
