@@ -17,7 +17,8 @@ const offeringSchema = z.object({
   preferredSupplier: z.boolean().optional(),
   notes: z.string().trim().max(2000).optional(),
   quoteReason: z.string().trim().max(500).optional(),
-}).strict();
+  priceChangeReason: z.string().trim().max(500).optional(),
+});
 
 const supplierSchema = z.object({
   name: z.string().trim().min(2).max(180),
