@@ -400,8 +400,7 @@ begin
   end if;
   if position(
     'if v_purpose = ''Direct Customer Fulfillment''
-       and nullif(trim(v_line->>''customer_order_line_id''), '''') is null then',
-    v_definition
+       and nullif(trim(v_line->>''customer_order_line_id''), '''') is null then' in v_definition
   ) = 0 then
     raise exception 'Could not locate direct-fulfilment customer order-line validation.';
   end if;
