@@ -105,15 +105,13 @@ begin
   v_original := v_definition;
 
   if position(
-    'if not (private.has_permission(''inventory.receive'') or private.has_permission(''procurement.create'') or private.has_permission(''procurement.approve'')) then',
-    v_definition
+    'if not (private.has_permission(''inventory.receive'') or private.has_permission(''procurement.create'') or private.has_permission(''procurement.approve'')) then' in v_definition
   ) = 0
      or position('if jsonb_typeof(p_lines) <> ''array'' then' in v_definition) = 0
      or position('for v_line in select value from jsonb_array_elements(p_lines)
   loop
     begin
-      v_qty := (v_line->>''quantity'')::numeric;',
-      v_definition
+      v_qty := (v_line->>''quantity'')::numeric;' in v_definition
      ) = 0
      or position('if v_qty <= 0 or v_qty <> round(v_qty, 3)' in v_definition) = 0 then
     raise exception 'Could not locate the expected record_goods_receipt validation guards.';
