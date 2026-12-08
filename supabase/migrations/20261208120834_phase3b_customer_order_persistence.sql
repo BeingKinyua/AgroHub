@@ -238,7 +238,10 @@ begin
   ) values (
     v_order_id, v_order_number, v_customer.id, v_channel, v_order_status,
     round(v_total, 2),
-    coalesce(nullif(trim(p_payload->>'payment_status'), ''), 'Pending Payment'),
+    case
+      when v_customer.payment_terms = 'Prepaid / M-Pesa' then 'Pending Payment'
+      else 'Invoiced (Net 30)'
+    end,
     v_delivery_date, v_warehouse_id,
     v_requires_approval,
     v_actor, coalesce((p_payload->>'order_date')::date, (timezone('Africa/Nairobi', now()))::date),
