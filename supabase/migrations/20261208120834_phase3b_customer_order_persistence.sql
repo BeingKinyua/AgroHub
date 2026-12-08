@@ -108,6 +108,8 @@ declare
   v_notes text;
   v_quantity numeric(14,3);
   v_unit_price numeric(14,2);
+  v_scheduled_price numeric(14,2);
+  v_requires_approval boolean := false;
   v_line_total numeric(14,2);
   v_total numeric(14,2) := 0;
   v_line_count integer := 0;
@@ -196,6 +198,15 @@ begin
       raise exception using errcode = '22023', message = 'Select an active catalogue product for every order line.';
     end if;
 
+    v_scheduled_price := case
+      when v_customer.is_institutional then v_product.institutional_price_kes
+      when v_channel in ('Recurring Weekly', 'Tender Supply', 'Recurring Schedule') then v_product.wholesale_price_kes
+      else v_product.retail_price_kes
+    end;
+    if v_unit_price < v_scheduled_price then
+      v_requires_approval := true;
+    end if;
+
     v_line_total := round(v_quantity * v_unit_price, 2);
     if v_line_total <= 0 then
       raise exception using errcode = '22023', message = 'Each order line total must be positive.';
@@ -206,6 +217,9 @@ begin
 
   if v_line_count = 0 or v_total <= 0 then
     raise exception using errcode = '22023', message = 'The customer order must have a positive total.';
+  end if;
+  if v_requires_approval then
+    v_order_status := 'On Hold';
   end if;
 
   v_order_id := gen_random_uuid()::text;
@@ -226,7 +240,7 @@ begin
     round(v_total, 2),
     coalesce(nullif(trim(p_payload->>'payment_status'), ''), 'Pending Payment'),
     v_delivery_date, v_warehouse_id,
-    coalesce((p_payload->>'requires_approval')::boolean, false),
+    v_requires_approval,
     v_actor, coalesce((p_payload->>'order_date')::date, (timezone('Africa/Nairobi', now()))::date),
     v_delivery_address, v_notes
   );
