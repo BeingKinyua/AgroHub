@@ -106,8 +106,8 @@ declare
   v_warehouse_id text;
   v_delivery_address text;
   v_notes text;
-  v_quantity numeric(14,3);
-  v_unit_price numeric(14,2);
+  v_quantity numeric;
+  v_unit_price numeric;
   v_scheduled_price numeric(14,2);
   v_requires_approval boolean := false;
   v_line_total numeric(14,2);
