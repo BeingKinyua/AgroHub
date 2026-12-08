@@ -124,8 +124,10 @@ begin
   if p_payload is null or jsonb_typeof(p_payload) is distinct from 'object' then
     raise exception using errcode = '22023', message = 'Provide a valid customer order object.';
   end if;
-  if jsonb_typeof(p_payload->'lines') is distinct from 'array'
-     or jsonb_array_length(p_payload->'lines') = 0 then
+  if jsonb_typeof(p_payload->'lines') is distinct from 'array' then
+    raise exception using errcode = '22023', message = 'Customer order lines must be an array.';
+  end if;
+  if jsonb_array_length(p_payload->'lines') = 0 then
     raise exception using errcode = '22023', message = 'A customer order must contain at least one line.';
   end if;
 
@@ -274,7 +276,22 @@ begin
     'orderNumber', v_order_number,
     'status', v_order.status,
     'totalKes', round(v_total, 2),
-    'lineCount', v_line_count
+    'lineCount', v_line_count,
+    'lines', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', col.id,
+        'productId', col.product_id,
+        'productName', col.product_name,
+        'sku', col.sku,
+        'unit', col.unit,
+        'quantity', col.ordered_quantity,
+        'fulfilledQuantity', col.fulfilled_quantity,
+        'unitPriceKes', col.unit_price_kes,
+        'lineTotalKes', col.line_total_kes
+      ) order by col.line_number)
+      from public.customer_order_lines col
+      where col.order_id = v_order_id
+    ), '[]'::jsonb)
   );
 end;
 $$;
