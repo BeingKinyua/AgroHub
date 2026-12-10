@@ -163,6 +163,14 @@ begin
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
+
+  v_old := '      ''receiptNumber'', v_existing.receipt_number,\n      ''payableId'', v_existing_payable.id,';
+  v_new := '      ''receiptNumber'', v_existing.receipt_number,\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,\n      ''payableId'', v_existing_payable.id,';
+  if position(v_old in v_definition) = 0 then
+    raise exception 'Could not locate idempotent replay response fields.';
+  end if;
+  v_definition := replace(v_definition, v_old, v_new);
+
   v_old := '  select * into v_supplier from public.suppliers where id = v_po.supplier_id;\n  if not found then\n    raise exception using errcode = ''23503'', message = ''The purchase-order supplier no longer exists.'';\n  end if;';
   v_new := v_old || E'\n\n  if nullif(btrim(p_receipt_ref), '''') is not null and exists (\n    select 1 from public.goods_receipts gr\n    where gr.supplier_id = v_po.supplier_id\n      and lower(btrim(gr.receipt_ref)) = lower(btrim(p_receipt_ref))\n  ) then\n    raise exception using errcode = ''23505'',\n      message = ''This supplier receipt reference has already been recorded.'';\n  end if;';
   if position(v_old in v_definition) = 0 then
