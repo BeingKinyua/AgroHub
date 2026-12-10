@@ -164,7 +164,9 @@ begin
   v_definition := replace(v_definition, v_old, v_new);
 
 
-  -- Match a unique response-field fragment instead of depending on deparser indentation.\n  v_old := '''receiptNumber'', v_existing.receipt_number,';\n  v_new := v_old || E'\\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,';
+  -- Match only the unique JSON key/value prefix; do not depend on whitespace or line breaks.
+  v_old := '''receiptNumber'', v_existing.receipt_number,
+  v_new := v_old || E'\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate idempotent replay response fields.';
   end if;
