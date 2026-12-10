@@ -156,8 +156,8 @@ begin
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := 'where goods_receipt_id = v_existing.id;';
-  v_new := 'where supplier_invoice_id = v_existing.supplier_invoice_id;';
+  v_old := 'goods_receipt_id = v_existing.id';
+  v_new := 'supplier_invoice_id = v_existing.supplier_invoice_id';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate idempotent replay payable lookup.';
   end if;
