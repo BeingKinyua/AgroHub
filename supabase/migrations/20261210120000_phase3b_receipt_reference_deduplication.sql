@@ -43,7 +43,7 @@ create table public.supplier_invoices (
   invoice_ref_normalized text generated always as (
     nullif(lower(btrim(invoice_ref)), '')
   ) stored,
-  invoice_date date not null,
+  first_receipt_date date not null,
   due_date date not null,
   created_at timestamptz not null default now()
 );
@@ -53,7 +53,7 @@ create unique index supplier_invoices_supplier_ref_uidx
   where invoice_ref_normalized is not null;
 
 create index supplier_invoices_supplier_date_idx
-  on public.supplier_invoices (supplier_id, invoice_date desc);
+  on public.supplier_invoices (supplier_id, first_receipt_date desc);
 
 alter table public.goods_receipts
   add column supplier_invoice_id text;
@@ -64,7 +64,7 @@ alter table public.supplier_payables
 -- Backfill one invoice identity for every historical receipt/payable pair.
 -- The preflight above guarantees the supplier invoice reference is unambiguous.
 insert into public.supplier_invoices (
-  id, supplier_id, invoice_ref, invoice_date, due_date
+  id, supplier_id, invoice_ref, first_receipt_date, due_date
 )
 select
   'SI-' || gr.id,
@@ -143,6 +143,7 @@ declare
   v_original text;
   v_old text;
   v_new text;
+  v_pos integer;
 begin
   v_definition := pg_get_functiondef(
     'private.record_goods_receipt(text,date,text,text,text,jsonb,date)'::regprocedure
@@ -172,12 +173,15 @@ begin
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := E'  for v_line in select value from jsonb_array_elements(p_lines)\n  loop';
-  v_new := E'  if nullif(btrim(p_receipt_ref), '''') is not null and exists (\n    select 1 from public.goods_receipts gr\n    where gr.supplier_id = v_po.supplier_id\n      and lower(btrim(gr.receipt_ref)) = lower(btrim(p_receipt_ref))\n  ) then\n    raise exception using errcode = ''23505'',\n      message = ''This supplier receipt reference has already been recorded.'';\n  end if;\n\n' || v_old;
-  if position(v_old in v_definition) = 0 then
+  -- Insert before the first receipt-line loop using a stable token rather than
+  -- depending on pg_get_functiondef whitespace or newline formatting.
+  v_old := 'for v_line in select value from jsonb_array_elements(p_lines)';
+  v_pos := strpos(v_definition, v_old);
+  if v_pos = 0 then
     raise exception 'Could not locate receipt-line loop for receipt-reference validation.';
   end if;
-  v_definition := replace(v_definition, v_old, v_new);
+  v_new := E'if nullif(btrim(p_receipt_ref), '''') is not null and exists (\n    select 1 from public.goods_receipts gr\n    where gr.supplier_id = v_po.supplier_id\n      and lower(btrim(gr.receipt_ref)) = lower(btrim(p_receipt_ref))\n  ) then\n    raise exception using errcode = ''23505'',\n      message = ''This supplier receipt reference has already been recorded.'';\n  end if;\n\n  ';
+  v_definition := overlay(v_definition placing v_new from v_pos for 0);
 
   v_old := E'  v_receipt_id := ''GRN-'' || lpad(nextval(''public.goods_receipt_number_seq'')::text, 6, ''0'');\n  v_payable_id := ''AP-'' || lpad(nextval(''public.supplier_payable_number_seq'')::text, 6, ''0'');';
   v_new := v_old || E'\n\n  -- Resolve or create the supplier invoice identity. The partial unique index\n  -- arbitrates concurrent receipts using the same normalized invoice ref.\n  if nullif(btrim(p_supplier_invoice_ref), '''') is not null then\n    insert into public.supplier_invoices (id, supplier_id, invoice_ref, invoice_date, due_date)\n    values (''SI-'' || gen_random_uuid()::text, v_po.supplier_id, btrim(p_supplier_invoice_ref), p_receipt_date, v_due_date)\n    on conflict (supplier_id, invoice_ref_normalized)\n      where invoice_ref_normalized is not null do nothing;\n\n    select * into v_invoice\n    from public.supplier_invoices\n    where supplier_id = v_po.supplier_id\n      and invoice_ref_normalized = lower(btrim(p_supplier_invoice_ref))\n    for update;\n  else\n    insert into public.supplier_invoices (id, supplier_id, invoice_ref, invoice_date, due_date)\n    values (''SI-'' || gen_random_uuid()::text, v_po.supplier_id, null, p_receipt_date, v_due_date)\n    returning * into v_invoice;\n  end if;\n\n  v_invoice_id := v_invoice.id;\n  -- An existing invoice owns its original agreed due date.\n  v_due_date := v_invoice.due_date;';
