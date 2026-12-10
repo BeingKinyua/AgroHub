@@ -164,57 +164,57 @@ begin
   v_definition := replace(v_definition, v_old, v_new);
 
 
-  v_old := '      ''receiptNumber'', v_existing.receipt_number,\n      ''payableId'', v_existing_payable.id,';
-  v_new := '      ''receiptNumber'', v_existing.receipt_number,\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,\n      ''payableId'', v_existing_payable.id,';
+  v_old := E'      ''receiptNumber'', v_existing.receipt_number,\n      ''payableId'', v_existing_payable.id,';
+  v_new := E'      ''receiptNumber'', v_existing.receipt_number,\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,\n      ''payableId'', v_existing_payable.id,';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate idempotent replay response fields.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := '  select * into v_supplier from public.suppliers where id = v_po.supplier_id;\n  if not found then\n    raise exception using errcode = ''23503'', message = ''The purchase-order supplier no longer exists.'';\n  end if;';
+  v_old := E'  select * into v_supplier from public.suppliers where id = v_po.supplier_id;\n  if not found then\n    raise exception using errcode = ''23503'', message = ''The purchase-order supplier no longer exists.'';\n  end if;';
   v_new := v_old || E'\n\n  if nullif(btrim(p_receipt_ref), '''') is not null and exists (\n    select 1 from public.goods_receipts gr\n    where gr.supplier_id = v_po.supplier_id\n      and lower(btrim(gr.receipt_ref)) = lower(btrim(p_receipt_ref))\n  ) then\n    raise exception using errcode = ''23505'',\n      message = ''This supplier receipt reference has already been recorded.'';\n  end if;';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate supplier lookup for receipt-reference validation.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := '  v_receipt_id := ''GRN-'' || lpad(nextval(''public.goods_receipt_number_seq'')::text, 6, ''0'');\n  v_payable_id := ''AP-'' || lpad(nextval(''public.supplier_payable_number_seq'')::text, 6, ''0'');';
+  v_old := E'  v_receipt_id := ''GRN-'' || lpad(nextval(''public.goods_receipt_number_seq'')::text, 6, ''0'');\n  v_payable_id := ''AP-'' || lpad(nextval(''public.supplier_payable_number_seq'')::text, 6, ''0'');';
   v_new := v_old || E'\n\n  -- Resolve or create the supplier invoice identity. The partial unique index\n  -- arbitrates concurrent receipts using the same normalized invoice ref.\n  if nullif(btrim(p_supplier_invoice_ref), '''') is not null then\n    insert into public.supplier_invoices (id, supplier_id, invoice_ref, invoice_date, due_date)\n    values (''SI-'' || gen_random_uuid()::text, v_po.supplier_id, btrim(p_supplier_invoice_ref), p_receipt_date, v_due_date)\n    on conflict (supplier_id, invoice_ref_normalized)\n      where invoice_ref_normalized is not null do nothing;\n\n    select * into v_invoice\n    from public.supplier_invoices\n    where supplier_id = v_po.supplier_id\n      and invoice_ref_normalized = lower(btrim(p_supplier_invoice_ref))\n    for update;\n  else\n    insert into public.supplier_invoices (id, supplier_id, invoice_ref, invoice_date, due_date)\n    values (''SI-'' || gen_random_uuid()::text, v_po.supplier_id, null, p_receipt_date, v_due_date)\n    returning * into v_invoice;\n  end if;\n\n  v_invoice_id := v_invoice.id;\n  -- An existing invoice owns its original agreed due date.\n  v_due_date := v_invoice.due_date;';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate receipt/payable ID allocation for invoice identity creation.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := '  insert into public.goods_receipts (\n    id, purchase_order_id, supplier_id, receipt_date, receipt_ref,\n    supplier_invoice_ref, received_by, received_by_name, idempotency_key, total_kes\n  ) values (\n    v_receipt_id, v_po.id, v_po.supplier_id, p_receipt_date,\n    nullif(trim(coalesce(p_receipt_ref, '''')), ''''),\n    nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n    v_actor, coalesce(v_actor_name, ''Operator''),\n    trim(p_idempotency_key), v_total\n  );';
-  v_new := '  insert into public.goods_receipts (\n    id, purchase_order_id, supplier_id, receipt_date, receipt_ref,\n    supplier_invoice_ref, supplier_invoice_id, received_by, received_by_name, idempotency_key, total_kes\n  ) values (\n    v_receipt_id, v_po.id, v_po.supplier_id, p_receipt_date,\n    nullif(trim(coalesce(p_receipt_ref, '''')), ''''),\n    nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n    v_invoice_id, v_actor, coalesce(v_actor_name, ''Operator''),\n    trim(p_idempotency_key), v_total\n  );';
+  v_old := E'  insert into public.goods_receipts (\n    id, purchase_order_id, supplier_id, receipt_date, receipt_ref,\n    supplier_invoice_ref, received_by, received_by_name, idempotency_key, total_kes\n  ) values (\n    v_receipt_id, v_po.id, v_po.supplier_id, p_receipt_date,\n    nullif(trim(coalesce(p_receipt_ref, '''')), ''''),\n    nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n    v_actor, coalesce(v_actor_name, ''Operator''),\n    trim(p_idempotency_key), v_total\n  );';
+  v_new := E'  insert into public.goods_receipts (\n    id, purchase_order_id, supplier_id, receipt_date, receipt_ref,\n    supplier_invoice_ref, supplier_invoice_id, received_by, received_by_name, idempotency_key, total_kes\n  ) values (\n    v_receipt_id, v_po.id, v_po.supplier_id, p_receipt_date,\n    nullif(trim(coalesce(p_receipt_ref, '''')), ''''),\n    nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n    v_invoice_id, v_actor, coalesce(v_actor_name, ''Operator''),\n    trim(p_idempotency_key), v_total\n  );';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate goods receipt insert for invoice association.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := '  insert into public.supplier_payables (\n    id, supplier_id, supplier_name, purchase_order_id, goods_receipt_id,\n    po_number, customer_order_number, supplier_invoice_ref, issue_date,\n    due_date, total_amount_kes, paid_amount_kes, balance_kes, status,\n    goods_collected_date, line_items_summary\n  ) values (\n    v_payable_id, v_po.supplier_id, v_po.supplier_name, v_po.id, v_receipt_id,\n    v_po.po_number, v_po.customer_order_number,\n    nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n    p_receipt_date, v_due_date, v_total, 0, v_total, ''Unpaid'',\n    p_receipt_date, coalesce(v_summary, v_po.items_summary)\n  );';
-  v_new := '  select * into v_existing_payable\n  from public.supplier_payables\n  where supplier_invoice_id = v_invoice_id\n  for update;\n\n  if found then\n    v_payable_id := v_existing_payable.id;\n    update public.supplier_payables\n    set total_amount_kes = total_amount_kes + v_total,\n        balance_kes = (total_amount_kes + v_total) - paid_amount_kes,\n        status = case\n          when paid_amount_kes = 0 then ''Unpaid''\n          when paid_amount_kes < total_amount_kes + v_total then ''Partially Paid''\n          else ''Paid''\n        end,\n        line_items_summary = concat_ws('' · '', nullif(btrim(line_items_summary), ''''), coalesce(v_summary, v_po.items_summary))\n    where id = v_payable_id;\n  else\n    insert into public.supplier_payables (\n      id, supplier_id, supplier_name, purchase_order_id, goods_receipt_id, supplier_invoice_id,\n      po_number, customer_order_number, supplier_invoice_ref, issue_date,\n      due_date, total_amount_kes, paid_amount_kes, balance_kes, status,\n      goods_collected_date, line_items_summary\n    ) values (\n      v_payable_id, v_po.supplier_id, v_po.supplier_name, v_po.id, v_receipt_id, v_invoice_id,\n      v_po.po_number, v_po.customer_order_number,\n      nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n      p_receipt_date, v_due_date, v_total, 0, v_total, ''Unpaid'',\n      p_receipt_date, coalesce(v_summary, v_po.items_summary)\n    );\n  end if;';
+  v_old := E'  insert into public.supplier_payables (\n    id, supplier_id, supplier_name, purchase_order_id, goods_receipt_id,\n    po_number, customer_order_number, supplier_invoice_ref, issue_date,\n    due_date, total_amount_kes, paid_amount_kes, balance_kes, status,\n    goods_collected_date, line_items_summary\n  ) values (\n    v_payable_id, v_po.supplier_id, v_po.supplier_name, v_po.id, v_receipt_id,\n    v_po.po_number, v_po.customer_order_number,\n    nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n    p_receipt_date, v_due_date, v_total, 0, v_total, ''Unpaid'',\n    p_receipt_date, coalesce(v_summary, v_po.items_summary)\n  );';
+  v_new := E'  select * into v_existing_payable\n  from public.supplier_payables\n  where supplier_invoice_id = v_invoice_id\n  for update;\n\n  if found then\n    v_payable_id := v_existing_payable.id;\n    update public.supplier_payables\n    set total_amount_kes = total_amount_kes + v_total,\n        balance_kes = (total_amount_kes + v_total) - paid_amount_kes,\n        status = case\n          when paid_amount_kes = 0 then ''Unpaid''\n          when paid_amount_kes < total_amount_kes + v_total then ''Partially Paid''\n          else ''Paid''\n        end,\n        line_items_summary = concat_ws('' · '', nullif(btrim(line_items_summary), ''''), coalesce(v_summary, v_po.items_summary))\n    where id = v_payable_id;\n  else\n    insert into public.supplier_payables (\n      id, supplier_id, supplier_name, purchase_order_id, goods_receipt_id, supplier_invoice_id,\n      po_number, customer_order_number, supplier_invoice_ref, issue_date,\n      due_date, total_amount_kes, paid_amount_kes, balance_kes, status,\n      goods_collected_date, line_items_summary\n    ) values (\n      v_payable_id, v_po.supplier_id, v_po.supplier_name, v_po.id, v_receipt_id, v_invoice_id,\n      v_po.po_number, v_po.customer_order_number,\n      nullif(trim(coalesce(p_supplier_invoice_ref, '''')), ''''),\n      p_receipt_date, v_due_date, v_total, 0, v_total, ''Unpaid'',\n      p_receipt_date, coalesce(v_summary, v_po.items_summary)\n    );\n  end if;';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate receipt-based payable insert for invoice aggregation.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := '  select * into v_existing from public.goods_receipts where id = v_receipt_id;\n  select * into v_existing_payable from public.supplier_payables where id = v_payable_id;';
-  v_new := '  select * into v_existing from public.goods_receipts where id = v_receipt_id;\n  select * into v_existing_payable from public.supplier_payables where supplier_invoice_id = v_invoice_id;';
+  v_old := E'  select * into v_existing from public.goods_receipts where id = v_receipt_id;\n  select * into v_existing_payable from public.supplier_payables where id = v_payable_id;';
+  v_new := E'  select * into v_existing from public.goods_receipts where id = v_receipt_id;\n  select * into v_existing_payable from public.supplier_payables where supplier_invoice_id = v_invoice_id;';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate final receipt/payable snapshot lookup.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
   v_old := '      ''supplierPayable'', to_jsonb(v_existing_payable)';
-  v_new := '      ''supplierInvoice'', to_jsonb(v_invoice),\n      ''supplierPayable'', to_jsonb(v_existing_payable)';
+  v_new := E'      ''supplierInvoice'', to_jsonb(v_invoice),\n      ''supplierPayable'', to_jsonb(v_existing_payable)';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate receipt audit payable snapshot.';
   end if;
   v_definition := replace(v_definition, v_old, v_new);
 
-  v_old := '    ''payableId'', v_payable_id,\n    ''payableNumber'', v_payable_id,';
-  v_new := '    ''supplierInvoiceId'', v_invoice_id,\n    ''supplierInvoiceRef'', v_invoice.invoice_ref,\n    ''payableId'', v_payable_id,\n    ''payableNumber'', v_payable_id,';
+  v_old := E'    ''payableId'', v_payable_id,\n    ''payableNumber'', v_payable_id,';
+  v_new := E'    ''supplierInvoiceId'', v_invoice_id,\n    ''supplierInvoiceRef'', v_invoice.invoice_ref,\n    ''payableId'', v_payable_id,\n    ''payableNumber'', v_payable_id,';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate receipt response payable fields.';
   end if;
