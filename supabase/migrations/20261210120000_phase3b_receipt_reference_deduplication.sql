@@ -164,8 +164,7 @@ begin
   v_definition := replace(v_definition, v_old, v_new);
 
 
-  v_old := E'      ''receiptNumber'', v_existing.receipt_number,\n      ''payableId'', v_existing_payable.id,';
-  v_new := E'      ''receiptNumber'', v_existing.receipt_number,\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,\n      ''payableId'', v_existing_payable.id,';
+  -- Match a unique response-field fragment instead of depending on deparser indentation.\n  v_old := '''receiptNumber'', v_existing.receipt_number,';\n  v_new := v_old || E'\\n      ''supplierInvoiceId'', v_existing.supplier_invoice_id,\\n      ''supplierInvoiceRef'', v_existing.supplier_invoice_ref,';
   if position(v_old in v_definition) = 0 then
     raise exception 'Could not locate idempotent replay response fields.';
   end if;
