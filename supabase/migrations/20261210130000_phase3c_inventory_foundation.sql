@@ -187,11 +187,20 @@ create index if not exists stock_reservations_batch_active_idx
 create index if not exists stock_reservations_order_status_idx
   on public.stock_reservations (order_id, status);
 
--- A batch cannot be reserved for a product or warehouse it does not represent.
--- Enforce this with a composite unique key and foreign key rather than relying
--- on application-only validation.
+-- A reservation must reference the same order, order line, product,
+-- batch and warehouse. Composite foreign keys make these relationships
+-- database invariants rather than application-only assumptions.
+create unique index if not exists customer_order_lines_id_order_product_uidx
+  on public.customer_order_lines (id, order_id, product_id);
+
 create unique index if not exists stock_batches_id_product_warehouse_uidx
   on public.stock_batches (id, product_id, warehouse_id);
+
+alter table public.stock_reservations
+  add constraint stock_reservations_order_line_product_fk
+  foreign key (order_line_id, order_id, product_id)
+  references public.customer_order_lines (id, order_id, product_id)
+  on delete restrict;
 
 alter table public.stock_reservations
   add constraint stock_reservations_batch_product_warehouse_fk
