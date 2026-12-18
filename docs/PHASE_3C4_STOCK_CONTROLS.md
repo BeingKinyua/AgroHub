@@ -13,7 +13,7 @@ Migration: `supabase/migrations/20261218144706_phase3c_stock_controls.sql`.
 - `public.stock_control_operations`: append-only operational history, actor, reason, normalized request, returned response, idempotency key and affected batch(s). Authenticated employees have `SELECT` only with `inventory.view` RLS.
 - `public.apply_stock_control(jsonb)`: security-invoker public RPC, calling `private.apply_stock_control(jsonb)` (restricted transaction owner). The private function checks `auth.uid()`, active employee status and the live permission matrix before locking records.
 - `stock_batches.source_stock_batch_id`: nullable source-lot provenance for transferred stock. Destination transfer stock inherits the originating lot's product, supplier, expiry, cost and bin information.
-- `stock_movements` transfer direction check permits signed transfers. Every physical warehouse transfer posts **one negative source movement and one positive destination movement** linked by the same `transfer_group_id`. Source and destination physical balances update within the same transaction. The transfer ledger net is always zero.
+- `stock_movements` transfer direction check permits signed transfers and preserves the earlier positive same-warehouse bin-to-bin transfer constraint. Every physical warehouse transfer posts **one negative source movement and one positive destination movement** linked by the same `transfer_group_id`. Source and destination physical balances update within the same transaction. The transfer ledger net is always zero.
 - `public.get_inventory_reconciliation(p_warehouse_id,p_product_id)`: authorized read-only report of physical balances, outstanding reserved quantities, ATP and any batch reservation mismatch. Maximum 1,000 batches per invocation.
 
 **PostgreSQL locking order:** product lock → active warehouse locks in ID order → source batch `FOR UPDATE`. Requests with the same actor/idempotency key are serialized via a transaction-scoped advisory lock. The reservation, release and picking engines remain compatible with those row locks.
@@ -109,13 +109,13 @@ The HTTP and concurrency scripts create isolated local fixtures and clean up aft
 | Suite | Passed | Failed |
 | --- | ---: | ---: |
 | Stock-controls API contract and quantity validation | 58 | 0 |
-| Adjustments, transfer lineage, wastage and cycle counts | 53 | 0 |
+| Adjustments, transfer lineage, wastage and cycle counts | 54 | 0 |
 | Actual PostgreSQL role / RLS security | 16 | 0 |
 | Forced late SQL failures, rollback and unsafe batch handling | 16 | 0 |
 | Two-session concurrency with explicit lock-held barrier | 10 | 0 |
 | Authenticated Next.js HTTP integration / RBAC | 24 | 0 |
 | Prior reservation, picking and receiving SQL regression | 96 | 0 |
-| **Total manual checks and scenarios** | **273** | **0** |
+| **Total manual checks and scenarios** | **274** | **0** |
 
 `npm run lint`, `npm test` (including both new and existing contract tests), and the Next.js production build passed. Local Supabase security advisor returned **No issues found**. All temporary operational fixtures and temporary test users were deleted; the local operational tables are empty as expected.
 

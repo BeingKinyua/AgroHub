@@ -10,7 +10,8 @@ alter table public.stock_movements add constraint stock_movements_direction_chec
  or (movement_type in ('Pick','Wastage') and quantity_delta < 0)
  or (movement_type='Transfer' and quantity_delta <> 0
      and from_warehouse_id is not null and to_warehouse_id is not null
-     and from_warehouse_id<>to_warehouse_id)
+     and (from_warehouse_id<>to_warehouse_id
+       or coalesce(from_bin_code,'')<>coalesce(to_bin_code,'')))
  or (movement_type='Adjustment')
 );
 

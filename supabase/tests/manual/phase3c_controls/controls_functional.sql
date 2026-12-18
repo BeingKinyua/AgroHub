@@ -174,6 +174,21 @@ begin
  select coalesce(sum(quantity_delta),0) into n from public.stock_movements
   where reference_type='Stock Control' and movement_type='Transfer';
  insert into control_checks values('F44 all transfers conserve total stock',n=0,n::text);
+ -- Legacy positive bin-to-bin movements in the same warehouse must continue
+ -- satisfying the transfer constraint. Roll back this synthetic ledger row.
+ denied:=false;
+ begin
+  insert into public.stock_movements(
+   id,batch_id,product_id,movement_type,quantity_delta,unit,
+   from_warehouse_id,to_warehouse_id,from_bin_code,to_bin_code,
+   reason,actor_id,actor_name,actor_role
+  ) values (gen_random_uuid(),batch,prod,'Transfer',1,'kilograms',
+   wa,wa,'A01','A02','Legacy within-hub bin relocation',
+   actor,'Local Test Operator','Administrator');
+  denied:=true;
+  raise exception using errcode='P0001',message='Rollback compatibility probe';
+ exception when sqlstate 'P0001' then null;end;
+ insert into control_checks values('F54 legacy intra-warehouse bin transfer preserved',denied,'Positive same-warehouse bin transfer accepted');
  -- Inject a corrupted balance as a privileged local test fixture. It must
  -- be detected by the report AND blocked by the mutation RPC.
  update public.stock_batches set reserved_qty=1 where id=batch;
