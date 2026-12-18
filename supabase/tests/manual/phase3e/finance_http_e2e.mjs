@@ -1,5 +1,3 @@
-[Reading 336 lines from start (total: 336 lines, 0 remaining)]
-
 // Phase 3D authenticated HTTP integration, local-only Supabase and Next.js.
 // This test MUST NOT receive hosted keys or a hosted API URL.
 import assert from "node:assert/strict";
@@ -509,5 +507,3 @@ try{
  }
  console.log("Phase 3E local HTTP fixtures cleaned.");
 }
-
-[executed on device: HOME-DEVICE (9c1af46d-36e2-4bff-89e5-e4771df56600)]

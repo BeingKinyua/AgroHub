@@ -1,5 +1,3 @@
-[Reading 263 lines from start (total: 263 lines, 0 remaining)]
-
 begin;
 create temporary table phase3e_checks(name text,passed boolean,detail text);
 do $test$
@@ -517,5 +515,3 @@ do $verify$ begin if exists(select 1 from phase3e_checks where passed is not tru
  raise exception 'Phase 3E full-stack financial verification failed';
  end if;end$verify$;
 rollback;
-
-[executed on device: HOME-DEVICE (9c1af46d-36e2-4bff-89e5-e4771df56600)]
