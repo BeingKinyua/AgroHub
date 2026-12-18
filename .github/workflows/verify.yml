@@ -6,11 +6,13 @@ on:
       - develop
       - feature/phase-2-authentication
       - feature/phase-3-suppliers
+      - feature/phase-3-inventory
   pull_request:
     branches:
       - develop
       - feature/phase-2-authentication
       - feature/phase-3-suppliers
+      - feature/phase-3-inventory
 
 permissions:
   contents: read
