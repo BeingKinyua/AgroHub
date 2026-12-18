@@ -233,6 +233,10 @@ function FulfillmentContent() {
   return (
     <div className="space-y-6">
       <PageHeader title="Fulfillment" description="Prepare orders, verify receipt quantities and resolve delivery exceptions." />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4">
+        <p className="text-sm text-[var(--text-secondary)]">Warehouse stock commitments are persisted separately from the legacy order lifecycle workspace.</p>
+        <Link href="/fulfillment/stock" className={podPrimaryClass}>Open stock allocation workbench</Link>
+      </div>
       <FeedbackBanner message={feedback?.msg ?? null} type={feedback?.type} onDismiss={() => setFeedback(null)} />
 
       <div className="bento-metrics">

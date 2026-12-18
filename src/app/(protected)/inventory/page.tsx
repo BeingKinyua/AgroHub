@@ -162,6 +162,11 @@ function InventoryContent() {
         }
       />
 
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4">
+        <p className="text-sm text-[var(--text-secondary)]">Reserve, release and pick persisted warehouse stock against customer orders using the database-backed workflow.</p>
+        <Link href="/fulfillment/stock" className="ui-button ui-button-primary">Open stock allocation workbench</Link>
+      </div>
+
       <FeedbackBanner
         message={feedback?.msg || null}
         type={feedback?.type}
