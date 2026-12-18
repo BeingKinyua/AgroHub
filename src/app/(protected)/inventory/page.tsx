@@ -148,23 +148,21 @@ function InventoryContent() {
         description="Track goods moving directly to customers and manage stock held at warehouses."
         actions={
           activeTab !== 'direct-flow' && (can('inventory.adjust') ||
-            can('inventory.transfer') ||
-            can('inventory.receive')) && (
-            <button
-              type="button"
-              onClick={() => setModalOpen(true)}
-              className="ui-button ui-button-primary"
-            >
+            can('inventory.transfer')) && (
+            <Link href="/inventory/controls" className="ui-button ui-button-primary">
               <Plus className="w-4 h-4" />
-              <span>Record Movement / Wastage</span>
-            </button>
+              <span>Record Physical Stock Control</span>
+            </Link>
           )
         }
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4">
         <p className="text-sm text-[var(--text-secondary)]">Reserve, release and pick persisted warehouse stock against customer orders using the database-backed workflow.</p>
-        <Link href="/fulfillment/stock" className="ui-button ui-button-primary">Open stock allocation workbench</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/fulfillment/stock" className="ui-button ui-button-primary">Stock allocation workbench</Link>
+          <Link href="/inventory/controls" className="ui-button ui-button-secondary">Stock controls and reconciliation</Link>
+        </div>
       </div>
 
       <FeedbackBanner
@@ -307,18 +305,10 @@ function InventoryContent() {
                   <span className="ui-meta">
                     Earliest FIFO Pick
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBatchId(batch.id);
-                      setMovType('Transfer');
-                      setModalOpen(true);
-                    }}
-                    className="ui-button ui-button-primary ui-button-compact"
-                  >
-                    <span>Fast-Track</span>
+                  <Link href="/inventory/controls" className="ui-button ui-button-primary ui-button-compact">
+                    <span>Review in Stock Controls</span>
                     <ArrowRight className="w-3 h-3" />
-                  </button>
+                  </Link>
                 </div>
               </div>
             ))}
