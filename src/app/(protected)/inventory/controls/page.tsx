@@ -28,6 +28,15 @@ export default function InventoryControlsPage() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const retryKey = useRef<{ signature: string; key: string } | null>(null);
 
+  // The Inventory matrix links to exact persisted warehouse/batch records.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetWarehouse = params.get("warehouseId");
+    const targetBatch = params.get("batchId");
+    if (targetWarehouse) setWarehouseId(targetWarehouse);
+    if (targetBatch) setBatchId(targetBatch);
+  }, []);
+
   const refresh = useCallback(async (warehouse: string, signal?: AbortSignal) => {
     const params = warehouse ? `?warehouseId=${encodeURIComponent(warehouse)}` : "";
     const response = await fetch(endpoint + params, { credentials: "same-origin", cache: "no-store", signal });
