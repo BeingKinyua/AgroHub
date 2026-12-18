@@ -112,11 +112,35 @@ GitHub Actions `.github/workflows/phase3e-finance.yml` starts an **isolated loca
 - UI shows latest 100 invoices/handoffs, latest 150 payments/payables and latest 400 allocations. All-row summary totals remain complete; cursor pagination and multi-office filters are a scaling follow-up.
 - Some other pre-3D dashboards/modules retain historical demo state. Do not mix those in-memory metrics with persistent Finance balances.
 
+## Verified release results (December 18, 2026)
+
+Both GitHub Actions workflows succeeded on commit `41774f3af0064777856241244dbbb5641ad8f395`:
+
+- [Finance database regression: run #50371727290](https://github.com/BeingKinyua/AgroHub/actions/runs/50371727290)
+- [TypeScript, application tests, build and fresh migration replay: run #50371727330](https://github.com/BeingKinyua/AgroHub/actions/runs/50371727330)
+
+| Gate | Actual result |
+|---|---|
+| Fresh isolated Supabase database reset and four Phase 3E migrations | **Passed** |
+| Financial RLS, unique invoice provenance, RPC identity/grants smoke | **Passed** |
+| Complete warehouse/direct supplier → POD → AR/AP finance SQL | **92/92 passed; ROLLBACK** |
+| Finance role authorization and direct-write denial | **21/21 passed; ROLLBACK** |
+| Authenticated customer/supplier finance HTTP from verified fulfillment | **80/80 passed; fixtures cleaned** |
+| Finance Zod contract and negative input tests | **80/80 passed** |
+| Existing application unit/regression test suite | **Passed** |
+| Next.js 16 production build and TypeScript | **Passed** |
+| Local finance schema application beyond the first two migrations | **Blocked by Desktop Commander device-side command check** |
+| Hosted Supabase database | **Untouched** |
+
+Initial CI revealed tool-output wrapper text accidentally copied into two test fixtures. It was removed, the HTTP file passed `node --check`, and the complete isolated CI rerun passed. The cash-allocation model was also corrected to allow multiple legitimate partial allocations from one receipt to the same payable/invoice, while retaining ledger and cash balance constraints.
+
+**Important distinction:** Local development schema migrations `20261218190318` and `20261218190447` were applied successfully. The Desktop Commander device-side command checker blocked the command for later migrations before execution. GitHub CI independently replayed and tested the **entire** chain on a fresh isolated database. Do not mark the local development database as updated until its pending migrations have been applied through an authorized local operation. The Git repository may be synchronized even while the local database lags.
+
 ## Implementation and test checklist
 
 - [x] New branch created from the Phase 3D head.
 - [x] Existing finance and payable schemas / role permissions inspected.
-- [x] Persistent invoice provenance and AR/AP cash application designed and migrated.
+- [x] Persistent invoice provenance and AR/AP cash application authored and replayed on clean GitHub CI.
 - [x] Action-specific database RBAC, idempotency and audit implemented.
 - [x] Financial read model and customer account statements implemented.
 - [x] Finance, Invoices and Payments persistent UI implemented.
@@ -125,8 +149,8 @@ GitHub Actions `.github/workflows/phase3e-finance.yml` starts an **isolated loca
 - [x] New finance contract tests added to `npm test`.
 - [x] GitHub CI workflow authored for fresh finance migration replay and fixture-based SQL regression.
 - [ ] Local Phase 3E reporting migration and SQL suites executed successfully (device-side command gate blocked).
-- [ ] CI fresh database replay + SQL regression runs and passes.
-- [ ] Authenticated Phase 3E HTTP suite executes and passes.
-- [ ] Final local/remote SHA equality and clean worktree confirmed.
+- [x] GitHub CI fresh database replay + 92 functional SQL and 21 security SQL checks passed.
+- [x] Authenticated Phase 3E HTTP suite executed and passed all 80 assertions.
+- [x] Local and remote branch SHA equality and clean worktree confirmed after implementation commits.
 
 The checkboxes are **status**, not a promise: a suite that has not run is not marked passed. Do not call Phase 3E production-ready until the pending validation and tax/compliance controls are resolved.
