@@ -11,22 +11,20 @@ npm install
 npm run dev
 ```
 
-Open [AgroHub on localhost](http://localhost:3000). The demo opens as the seeded administrator. To try another role, sign out and choose an account under **Test Accounts** on the sign-in screen.
+Open [AgroHub on localhost](http://localhost:3000). The persistent operational modules require local Supabase with the latest migrations, an active invited user profile and the correct database permissions. Historical demo screens in other modules may still offer sample data for UI exploration.
 
 ### Environment variables
 
-The seeded demo runs without an environment file. To enable Gemini-generated shift briefs, copy [`.env.example`](.env.example) to `.env.local` and set `GEMINI_API_KEY`. Without a key, AgroHub generates the brief from the same counts using a built-in summary. Keep API keys in `.env.local`.
-
-The template also lists hosting and Supabase settings. The repository includes Supabase client helpers and a database migration. The demo uses its own seeded sign-in and in-memory business records.
+Copy [`.env.example`](.env.example) to `.env.local` and configure the local Supabase URL and publishable/anon key, plus server-side secrets only where required. Run `npx supabase start` and `npx supabase migration up` for the local schema. **Never place a service-role key in the browser or a `NEXT_PUBLIC_` variable.** To enable optional Gemini shift briefs, set `GEMINI_API_KEY` privately. Keep secrets in `.env.local` rather than Git.
 
 ## Core workflows
 
-- **Orders and sourcing.** Create customer orders using warehouse stock, direct procurement, or a mix of both. Save order drafts in the current browser or use the sourcing queue to see quantities still outstanding.
+- **Orders and sourcing.** Create persisted customer orders, reserve/pick warehouse stock, and create direct supplier purchase requests and verified collections. See the remaining source-attributed demand per order line.
 - **Suppliers and purchasing.** Manage supplier profiles and quoted prices. Create itemized purchase orders, record partial collections or warehouse receipts at actual cost, and track the associated supplier payables.
-- **Fulfillment and deliveries.** Pick and pack sourced orders, plan delivery runs, and capture proof of delivery at each customer stop. Review accepted, rejected, short, and excess quantities before resolving discrepancies or issuing eligible invoices.
+- **Fulfillment and deliveries.** Pack verified picked/collected goods, assign drivers and vehicles, dispatch source-linked quantities, record customer proof of delivery, resolve discrepancies, and create accepted-quantity billing handoffs for a later invoice posting phase.
 - **Accounts and reporting.** Review customer receivables, supplier payables, and recorded payments. Filter billing reports by issue date and export the invoice list.
 
-Business records are seeded on page load. Changes to orders, stock, deliveries, invoices, and payments live in memory and reset when the app reloads. The browser retains the demo session, preferences, and saved order drafts. Use sample data when evaluating the workflows.
+**Persistence status:** Inventory, authenticated customer-order creation, mixed warehouse/direct sourcing, picked-source attribution, packing, fleet assignment, dispatch, customer POD and verified accepted-quantity billing **handoffs** are now backed by Supabase transactions on the `feature/phase-3-fulfillment` branch. These operations survive reload and create audit entries. The standalone Finance/Invoices/Payments screens and some other business screens still contain legacy in-memory demonstration logic. **Billing handoffs are not yet issued invoices.** Phase 3E will connect them to accounts receivable, actual invoices and payment reconciliation. Follow [Phase 3D implementation](docs/PHASE_3D_END_TO_END_FULFILLMENT.md) for precise workflows, testing and known limitations.
 
 ## Checks and build
 

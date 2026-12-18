@@ -194,6 +194,7 @@ try {
       delete from public.audit_logs where entity_type='Stock Picking' and entity_id in (select id::text from public.stock_picking_requests where order_line_id in (select id from public.customer_order_lines where order_id='${orderId}'));
       delete from public.audit_logs where entity_type='Stock Reservation Release' and entity_id in (select id::text from public.stock_reservation_releases where order_line_id in (select id from public.customer_order_lines where order_id='${orderId}'));
       delete from public.audit_logs where entity_type='Stock Reservation' and entity_id in (select id::text from public.stock_reservation_requests where order_line_id in (select id from public.customer_order_lines where order_id='${orderId}'));
+      delete from public.fulfillment_sources where order_id='${orderId}';
       delete from public.stock_picking_lines where picking_request_id in (select id from public.stock_picking_requests where order_line_id in (select id from public.customer_order_lines where order_id='${orderId}'));
       delete from public.stock_movements where reference_type='Stock Picking' and reference_id in (select id::text from public.stock_picking_requests where order_line_id in (select id from public.customer_order_lines where order_id='${orderId}'));
       delete from public.stock_picking_requests where order_line_id in (select id from public.customer_order_lines where order_id='${orderId}');

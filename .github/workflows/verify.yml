@@ -7,12 +7,14 @@ on:
       - feature/phase-2-authentication
       - feature/phase-3-suppliers
       - feature/phase-3-inventory
+      - feature/phase-3-fulfillment
   pull_request:
     branches:
       - develop
       - feature/phase-2-authentication
       - feature/phase-3-suppliers
       - feature/phase-3-inventory
+      - feature/phase-3-fulfillment
 
 permissions:
   contents: read

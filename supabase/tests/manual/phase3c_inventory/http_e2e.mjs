@@ -256,6 +256,7 @@ try {
  const temporaryBatches=sqlList(batches);
  // Fully scoped to temporary fixture IDs; local Docker PostgreSQL only.
  const q=`begin;
+  delete from public.fulfillment_sources where order_id in (${orders});
   delete from public.stock_picking_lines where picking_request_id in (
    select id from public.stock_picking_requests where order_line_id in (
     select id from public.customer_order_lines where order_id in (${orders})));
