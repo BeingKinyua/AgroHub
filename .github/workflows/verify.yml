@@ -9,6 +9,7 @@ on:
       - feature/phase-3-inventory
       - feature/phase-3-fulfillment
       - feature/phase-3-finances
+      - feature/phase-3f-integration
   pull_request:
     branches:
       - develop
@@ -17,6 +18,7 @@ on:
       - feature/phase-3-inventory
       - feature/phase-3-fulfillment
       - feature/phase-3-finances
+      - feature/phase-3f-integration
 
 permissions:
   contents: read

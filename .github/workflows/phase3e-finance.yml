@@ -4,10 +4,16 @@ on:
   push:
     branches:
       - feature/phase-3-finances
+      - feature/phase-3f-integration
+      - develop
+      - staging
   pull_request:
     branches:
       - feature/phase-3-fulfillment
       - feature/phase-3-finances
+      - feature/phase-3f-integration
+      - develop
+      - staging
 
 permissions:
   contents: read
