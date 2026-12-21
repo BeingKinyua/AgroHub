@@ -56,6 +56,7 @@ import { useBos } from "@/lib/services/bos-context";
 import { canAccessDeliveryRun } from "@/lib/services/delivery-workflow";
 import { PermissionKey } from "@/types/domain/bos";
 import { ROUTE_REQUIRED_PERMISSION } from "@/lib/permissions/rbac";
+import { usesLegacyBusinessData } from "@/lib/features/phase3f/legacy-data-routes";
 import {
   Avatar,
   Breadcrumbs,
@@ -1450,6 +1451,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mb-4">
             <Breadcrumbs items={mainBreadcrumbs} />
           </div>
+          {isRouteAuthorized && usesLegacyBusinessData(pathname) && (
+            <aside
+              role="status"
+              aria-label="Legacy data notice"
+              className="mb-4 flex items-start gap-3 rounded-[var(--radius-card)] border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-[var(--status-warning-fg)]"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <div className="text-sm">
+                <p className="font-semibold">Demonstration data may be shown</p>
+                <p className="mt-1">
+                  This workspace still uses legacy business state. Figures and actions here must not be used as verified operational or financial records. Use the persisted order, inventory, fulfillment and finance workflows for authoritative transactions.
+                </p>
+              </div>
+            </aside>
+          )}
           {isRouteAuthorized ? (
             <AnimatedPage key={pathname}>{children}</AnimatedPage>
           ) : (

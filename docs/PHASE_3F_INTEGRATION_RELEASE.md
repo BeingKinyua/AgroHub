@@ -14,7 +14,10 @@ Integrate the cumulative Phase 2/3 application into a shared development baselin
 - [x] Rerun rollback-only Phase 3E SQL functional suite: **92 passed, 0 failed**.
 - [x] Rerun rollback-only Phase 3E SQL security suite: **21 passed, 0 failed**.
 - [x] Run full `npm test` on the integration branch: process exited 0, including 85/85 business-rule assertions, 57 fulfillment, 49 sourcing, 80 finance, and additional contract suites.
-- [ ] Finish TypeScript and production build verification (started; awaiting completion).
+- [x] Local TypeScript check, full regression suite, and Next.js production build completed with exit code 0.
+- [x] First integration-branch GitHub `Verify` CI passed including fresh migration replay.
+- [x] Finance CI exposed UTC/Nairobi midnight date mismatch in the authenticated customer-statement test; fixed the test fixture date helper, added boundary regression checks. Awaiting CI rerun.
+- [x] Explicitly label legacy-data routes in the application shell to prevent misleading financial/operational use; remaining legacy state migration is still pending.
 - [ ] Execute authenticated HTTP end-to-end tests against local Supabase and Next.js.
 - [ ] Run all applicable earlier-phase integration and concurrency suites.
 - [ ] Audit and remove production-facing legacy mock-state dependencies.

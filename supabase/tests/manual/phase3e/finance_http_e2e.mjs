@@ -5,6 +5,7 @@ import {randomBytes,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {createClient} from "@supabase/supabase-js";
 import {createServerClient} from "@supabase/ssr";
+import {nairobiBusinessDate} from "./nairobi_business_date.mjs";
 
 const localUrl="http://127.0.0.1:54321";
 const baseUrl=process.env.TEST_LOCAL_API_URL??"http://127.0.0.1:3000";
@@ -48,7 +49,7 @@ async function api(path,method="GET",body,origin=baseUrl,authenticated=true){
  return {status:response.status,result,cache:response.headers.get("cache-control")};
 }
 const action=(body)=>api("/api/bos/fulfillment","POST",body);
-const date=(days)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+const date=(days)=>nairobiBusinessDate(days);
 function ok(response,label){
  if(response.status!==200||!response.result.ok)throw new Error(label+": "+JSON.stringify(response.result));
  return response.result.result??response.result;
