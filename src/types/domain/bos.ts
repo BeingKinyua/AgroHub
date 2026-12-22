@@ -33,6 +33,7 @@ export type PermissionKey =
   | 'products.view'
   | 'products.create'
   | 'products.edit'
+  | 'products.delete'
   | 'inventory.view'
   | 'inventory.receive'
   | 'inventory.adjust'
@@ -51,6 +52,7 @@ export type PermissionKey =
   | 'fleet.view'
   | 'fleet.manage'
   | 'finance.view'
+  | 'finance.issue_invoice'
   | 'finance.record_payment'
   | 'finance.allocate_payment'
   | 'finance.reconcile'
@@ -92,6 +94,8 @@ export interface InternalUser {
   phone: string;
   lastActiveAt: string;
   invitedBy: string;
+  /** Database-resolved permission keys for authenticated operators. */
+  permissions?: PermissionKey[];
 }
 
 export type UnitOfMeasure =
@@ -107,6 +111,8 @@ export interface PriceHistoryEntry {
   tier: 'Retail' | 'Online' | 'Wholesale' | 'Institutional' | 'Supplier Cost';
   priceKes: number;
   changedBy: string;
+  previousPriceKes?: number;
+  reason?: string;
 }
 
 export type ProductCategory =
@@ -155,6 +161,10 @@ export interface ProductRecord {
     supplierCostKes: number;
   };
   priceHistory: PriceHistoryEntry[];
+  supplementaryDataStatus?: {
+    priceHistory: 'available' | 'unavailable';
+    inventory: 'available' | 'unavailable' | 'restricted';
+  };
 }
 
 export interface WarehouseRecord {

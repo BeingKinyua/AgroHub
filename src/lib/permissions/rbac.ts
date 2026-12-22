@@ -8,7 +8,7 @@ import {
 export const ALL_PERMISSIONS: {
   key: PermissionKey;
   module: string;
-  action: 'View' | 'Create' | 'Edit' | 'Approve' | 'Export';
+  action: 'View' | 'Create' | 'Edit' | 'Delete' | 'Approve' | 'Export';
   description: string;
 }[] = [
   { key: 'dashboard.view', module: 'Dashboard', action: 'View', description: 'Access operational command center' },
@@ -25,6 +25,7 @@ export const ALL_PERMISSIONS: {
   { key: 'products.view', module: 'Products', action: 'View', description: 'View product catalog and pricing tiers' },
   { key: 'products.create', module: 'Products', action: 'Create', description: 'Add new SKUs to the catalog' },
   { key: 'products.edit', module: 'Products', action: 'Edit', description: 'Edit multi-tier product prices and units' },
+  { key: 'products.delete', module: 'Products', action: 'Delete', description: 'Permanently remove unreferenced products' },
   { key: 'inventory.view', module: 'Inventory', action: 'View', description: 'View warehouse stock, FEFO batches, and expiry' },
   { key: 'inventory.receive', module: 'Inventory', action: 'Create', description: 'Receive goods and post stock batches' },
   { key: 'inventory.adjust', module: 'Inventory', action: 'Edit', description: 'Record stock counts, wastage, and adjustments' },
@@ -43,6 +44,7 @@ export const ALL_PERMISSIONS: {
   { key: 'fleet.view', module: 'Fleet', action: 'View', description: 'View vehicles, drivers, and delivery assets' },
   { key: 'fleet.manage', module: 'Fleet', action: 'Edit', description: 'Register, assign, and maintain fleet vehicles and drivers' },
   { key: 'finance.view', module: 'Finance', action: 'View', description: 'View AR, AP, invoices, and financial ledgers' },
+  { key: 'finance.issue_invoice', module: 'Finance', action: 'Create', description: 'Issue invoices for verified deliveries' },
   { key: 'finance.record_payment', module: 'Finance', action: 'Create', description: 'Record customer receipts and supplier payments' },
   { key: 'finance.allocate_payment', module: 'Finance', action: 'Edit', description: 'Allocate payments against open invoices' },
   { key: 'finance.reconcile', module: 'Finance', action: 'Approve', description: 'Reconcile M-Pesa and bank statements' },
@@ -151,7 +153,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     permissions: [
       'dashboard.view','orders.view','orders.approve','customers.view','customers.edit',
       'suppliers.view','products.view','inventory.view','procurement.view','procurement.approve',
-      'finance.view','finance.record_payment','finance.allocate_payment','finance.reconcile',
+      'finance.view','finance.issue_invoice','finance.record_payment','finance.allocate_payment','finance.reconcile',
       'reports.view','reports.export','approvals.view','approvals.approve','documents.view',
       'documents.manage','audit.view',
     ],
@@ -202,6 +204,7 @@ export function hasPermission(
   roles: RoleDefinition[] = DEFAULT_ROLES
 ): boolean {
   if (!user || user.status !== 'Active') return false;
+  if (user.permissions) return user.permissions.includes(permission);
   const perms = getRolePermissions(user.roleId, roles);
   return perms.includes(permission);
 }

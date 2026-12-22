@@ -19,6 +19,7 @@
 .env
 .env.*
 !.env.example
+.env.local
 
 # Vercel
 .vercel
@@ -41,3 +42,4 @@ Thumbs.db
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+

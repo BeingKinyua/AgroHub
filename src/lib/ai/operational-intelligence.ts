@@ -4,7 +4,8 @@ import { hasPermission } from '@/lib/permissions/rbac';
 
 export interface OperationalDigestInput {
   user: InternalUser;
-  roles: RoleDefinition[];
+  roles?: RoleDefinition[];
+  grantedPermissions?: readonly string[];
   openOrdersCount: number;
   expiringBatchesCount: number;
   pendingApprovalsCount: number;
@@ -19,10 +20,14 @@ export async function generateRoleAwareOperationalBrief(
   priorities: string[];
   riskAlert: string;
 }> {
-  const { user, roles } = input;
-  const canSeeFinance = hasPermission(user, 'finance.view', roles);
-  const canSeeInventory = hasPermission(user, 'inventory.view', roles);
-  const canSeeApprovals = hasPermission(user, 'approvals.view', roles);
+  const { user, roles = [], grantedPermissions } = input;
+  const canAccess = (permission: string) =>
+    grantedPermissions
+      ? grantedPermissions.includes(permission)
+      : hasPermission(user, permission as Parameters<typeof hasPermission>[1], roles);
+  const canSeeFinance = canAccess('finance.view');
+  const canSeeInventory = canAccess('inventory.view');
+  const canSeeApprovals = canAccess('approvals.view');
 
   // Build RBAC-filtered operational summary so AI never accesses or reveals unauthorized records
   const authorizedFacts: string[] = [

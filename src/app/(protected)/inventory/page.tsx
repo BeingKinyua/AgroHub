@@ -1,770 +1,423 @@
-'use client';
+"use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { ArrowRight, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import {
-  AlertCircle,
-  AlertTriangle,
-  ArrowLeftRight,
-  ArrowRight,
-  Boxes,
-  CheckCircle2,
-  ClipboardCheck,
-  Clock,
-  Filter,
-  Plus,
-  Search,
-  Trash2,
-  Warehouse,
-} from 'lucide-react';
-import { useBos } from '@/lib/services/bos-context';
-import { getOrderSourcingLines } from '@/lib/services/procurement-rules';
+  Card, EmptyState, FeedbackBanner, KPI, PageHeader, StatusBadge,
+} from "@/components/ui/primitives";
+import { ModuleChart } from "@/components/ui/ModuleChart";
 import {
-  ActionableMetricCard,
-  Card,
-  EmptyState,
-  FeedbackBanner,
-  KPI,
-  Modal,
-  PageHeader,
-  ResilientImage,
-  StatusBadge,
-  WorkQueue,
-  WorkQueueItem,
-} from '@/components/ui/primitives';
-import { IMAGE_PATHS } from '@/lib/services/initial-data';
-import { StockMovementRecord } from '@/types/domain/bos';
-import { ModuleChart } from '@/components/ui/ModuleChart';
+  inventoryQueryString, inventoryTabs, getInventoryRiskLabel,
+  type InventoryBatch, type InventoryMovement, type InventoryProduct,
+  type InventoryProcurementLine, type InventoryRisk, type InventorySnapshot,
+  type InventoryTab, type InventoryWarehouse,
+} from "@/lib/features/inventory-module/contract";
+
+const labels: Record<InventoryTab, string> = {
+  direct: "Direct goods flow",
+  batches: "Stored batches",
+  products: "Product stock matrix",
+  movements: "Movement ledger",
+  warehouses: "Facilities",
+  inbound: "Inbound bulk orders",
+};
+const formClass = "ui-field w-full";
+const numberFormat = new Intl.NumberFormat("en-KE", { maximumFractionDigits: 3 });
+const moneyFormat = new Intl.NumberFormat("en-KE", { maximumFractionDigits: 2 });
+const qty = (value: number | null | undefined) => numberFormat.format(Number(value ?? 0));
+const money = (value: number | null | undefined) => `KES ${moneyFormat.format(Number(value ?? 0))}`;
+const today = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
+function relativeExpiry(date: string | null) {
+  if (!date) return "No expiry date";
+  const days = Math.round((Date.parse(date + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000);
+  if (days < 0) return `Expired ${Math.abs(days)}d ago`;
+  if (days === 0) return "Expires today";
+  return `${days}d until expiry`;
+}
+function timestamp(value: string) {
+  return new Date(value).toLocaleString("en-KE", {
+    timeZone: "Africa/Nairobi", day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit",
+  });
+}
+function Stat({ label, value, note, warning = false }: {
+  label: string; value: string; note: string; warning?: boolean;
+}) {
+  return <KPI label={label} value={value} sublabel={note} tone={warning ? "warning" : "neutral"} />;
+}
+
+function MovementRow({ item }: { item: InventoryMovement }) {
+  const change = Number(item.quantityDelta);
+  return (
+    <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={item.movementType} />
+          <strong className="text-sm text-[var(--text-primary)]">{item.productName}</strong>
+          <span className="ui-meta font-mono-tabular">{item.batchNumber}</span>
+        </div>
+        <p className="text-xs text-[var(--text-secondary)]">
+          {item.fromWarehouseName ?? "Outside warehouse"} → {item.toWarehouseName ?? "Outside warehouse"}
+          {" · "}{item.reason}
+        </p>
+        <p className="ui-meta">
+          {item.actorName} · {timestamp(item.createdAt)}
+          {item.referenceId ? ` · ${item.referenceType}: ${item.referenceId}` : ""}
+        </p>
+        {item.transferGroupId && <p className="ui-meta">Transfer group: {item.transferGroupId}</p>}
+      </div>
+      <strong className={`shrink-0 font-mono-tabular text-sm ${change < 0 ? "text-[var(--status-danger-fg)]" : "text-[var(--brand-accent)]"}`}>
+        {change > 0 ? "+" : ""}{qty(change)} {item.unit}
+      </strong>
+    </div>
+  );
+}
+
+function BatchRow({ item }: { item: InventoryBatch }) {
+  const riskLabel = getInventoryRiskLabel(
+    "all", item.expiryDate, item.eligible, item.qualityStatus, today, Number(item.atpQty),
+  );
+  return (
+    <div className="grid gap-3 p-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto] md:items-center">
+      <div className="min-w-0">
+        <p className="ui-meta font-mono-tabular">{item.batchNumber} · {item.sku}</p>
+        <strong className="text-sm">{item.productName}</strong>
+        <p className="ui-meta">{item.warehouseName} · Bin {item.binCode}</p>
+        {item.sourceBatchId && <p className="ui-meta">Transferred from {item.sourceBatchId}</p>}
+      </div>
+      <div className="text-xs">
+        <p>Physical <strong>{qty(item.physicalQty)}</strong> {item.unit}</p>
+        <p>Reserved <strong>{qty(item.reservedQty)}</strong> {item.unit}</p>
+        <p>Eligible ATP <strong className="text-[var(--brand-accent)]">{qty(item.atpQty)}</strong> {item.unit}</p>
+      </div>
+      <div>
+        <StatusBadge status={riskLabel} tone={riskLabel === "Eligible" ? "success" : "warning"} />
+        <p className="ui-meta mt-1">{relativeExpiry(item.expiryDate)}</p>
+        <p className="ui-meta">Cost {money(item.unitCostKes)} / {item.unit}</p>
+      </div>
+      <Link href={`/inventory/controls?warehouseId=${encodeURIComponent(item.warehouseId)}&batchId=${encodeURIComponent(item.id)}`}
+        className="ui-button ui-button-secondary ui-button-compact">Inspect batch <ArrowRight size={14} /></Link>
+    </div>
+  );
+}
+
+function ProductRow({ item, canEdit }: { item: InventoryProduct; canEdit: boolean }) {
+  const low = !item.archived && item.status === "Active" && Number(item.atpQty) < Number(item.reorderPoint);
+  return (
+    <div className="grid gap-3 p-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center">
+      <div className="min-w-0">
+        <p className="ui-meta font-mono-tabular">{item.sku} · {item.category}</p>
+        <strong className="text-sm">{item.name}</strong>
+        <p className="ui-meta">{item.batchCount} recorded batches · {item.status}{item.archived ? " (archived)" : ""}</p>
+      </div>
+      <div className="text-xs">
+        <p>Physical <strong>{qty(item.physicalQty)}</strong> {item.unit}</p>
+        <p>Reserved <strong>{qty(item.reservedQty)}</strong></p>
+        <p>Eligible ATP <strong>{qty(item.atpQty)}</strong></p>
+      </div>
+      <div className="text-xs">
+        <p>Reorder point: {qty(item.reorderPoint)} {item.unit}</p>
+        <p>Stock value: {money(item.stockValueKes)}</p>
+        <p>Institutional price: {money(item.institutionalPriceKes)} / {item.unit}</p>
+        <StatusBadge status={low ? "Below safety buffer" : "Stock reviewed"}
+          tone={low ? "warning" : "neutral"} />
+      </div>
+      {canEdit && <Link href="/products" className="ui-button ui-button-secondary ui-button-compact">
+        Edit catalog <ArrowRight size={14} />
+      </Link>}
+    </div>
+  );
+}
+
+function WarehouseRow({ item }: { item: InventoryWarehouse }) {
+  return (
+    <Card className="flex flex-col justify-between gap-4">
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono-tabular text-xs font-semibold text-[var(--brand-accent)]">{item.code}</span>
+          <StatusBadge status={item.status} />
+        </div>
+        <h3 className="ui-section-title">{item.name}</h3>
+        <p className="ui-meta">{item.zoneType}{item.temperatureRange ? ` · ${item.temperatureRange}` : ""}</p>
+        <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-subtle)] pt-3 text-xs">
+          <span>Batches <strong>{qty(item.batchCount)}</strong></span>
+          <span>Tracked bins <strong>{qty(item.binCount)}</strong></span>
+          <span className="col-span-2">Physical value <strong>{money(item.stockValueKes)}</strong></span>
+          <span className="col-span-2">Reserved value <strong>{money(item.reservedValueKes)}</strong></span>
+        </div>
+      </div>
+      <Link href={`/inventory/controls?warehouseId=${encodeURIComponent(item.id)}`}
+        className="ui-button ui-button-secondary w-fit">Review warehouse <ArrowRight size={15} /></Link>
+    </Card>
+  );
+}
+
+function ProcurementRow({ item, direct }: { item: InventoryProcurementLine; direct: boolean }) {
+  const incoming = Number(item.outstandingQty) > 0;
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="ui-meta font-mono-tabular">
+            {direct ? item.orderNumber ?? "Customer order" : item.warehouseName ?? "Bulk warehouse"} · {item.documentNumber}
+          </p>
+          <h3 className="ui-section-title">{item.productName}</h3>
+          <p className="ui-meta">{item.sku} · {item.supplierName}</p>
+        </div>
+        <StatusBadge status={item.status} tone={incoming ? "warning" : "neutral"} />
+      </div>
+      <div className="flex flex-wrap items-center gap-4 border-t border-[var(--border-subtle)] pt-3 text-xs">
+        <span>Ordered: <strong>{qty(item.requestedQty)} {item.unit}</strong></span>
+        <span>Received: <strong>{qty(item.receivedQty)} {item.unit}</strong></span>
+        <span>Unreceived: <strong>{qty(item.outstandingQty)} {item.unit}</strong></span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span className="ui-meta">
+          {item.expectedDate ? `Expected ${item.expectedDate}` : "No expected receipt date"}
+          {item.sourceType ? ` · ${item.sourceType}` : ""}
+        </span>
+        <Link href="/procurement" className="ui-button ui-button-secondary ui-button-compact">
+          Procurement workspace <ArrowRight size={14} />
+        </Link>
+      </div>
+    </Card>
+  );
+}
 
 function InventoryContent() {
   const searchParams = useSearchParams();
-  const {
-    products,
-    warehouses,
-    stockBatches,
-    stockMovements,
-    orders,
-    procurementOrders,
-    can,
-    recordStockMovement,
-  } = useBos();
+  const [tab, setTab] = useState<InventoryTab>("direct");
+  const [warehouseId, setWarehouseId] = useState("");
+  const [risk, setRisk] = useState<InventoryRisk>("all");
+  const [search, setSearch] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [page, setPage] = useState(1);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [snapshot, setSnapshot] = useState<InventorySnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'direct-flow' | 'batches' | 'products' | 'movements' | 'warehouses'>('direct-flow');
-  const [batchFilter, setBatchFilter] = useState<'all' | 'at-risk' | 'expiring'>('all');
-  const [search, setSearch] = useState('');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [batchId, setBatchId] = useState(stockBatches[0]?.id || '');
-  const [movType, setMovType] = useState<StockMovementRecord['type']>('Adjustment');
-  const [qtyDelta, setQtyDelta] = useState(-10);
-  const [reason, setReason] = useState('');
-  const [toLocation, setToLocation] = useState('Westlands Cross-Dock C');
-  const [feedback, setFeedback] = useState<{
-    msg: string;
-    type: 'success' | 'error';
-  } | null>(null);
-
-  // Read search parameters for drill-down support (Section 14 & 23)
   useEffect(() => {
-    const filterParam = searchParams.get('filter');
-    const tabParam = searchParams.get('tab');
-
-    if (filterParam === 'expiring' || filterParam === 'at-risk') {
-      setActiveTab('batches');
-      setBatchFilter(filterParam);
+    const rawTab = searchParams.get("tab");
+    const initialTab: InventoryTab = rawTab === "direct-flow" ? "direct"
+      : inventoryTabs.find((item) => item === rawTab) ?? "direct";
+    const initialRisk = searchParams.get("filter");
+    setTab(initialTab);
+    if (initialRisk === "at-risk" || initialRisk === "expiring" || initialRisk === "expired") {
+      setTab("batches");
+      setRisk(initialRisk);
     }
-
-    if (tabParam === 'warehouses' || tabParam === 'movements' || tabParam === 'products') {
-      setActiveTab(tabParam);
-    }
+    const selectedWarehouse = searchParams.get("warehouseId");
+    if (selectedWarehouse) setWarehouseId(selectedWarehouse);
   }, [searchParams]);
 
-  // Top Summary metrics (Section 23: Available, Reserved, Incoming, Low Stock, Expiring)
-  const availableSkus = products.filter((product) => product.availableQty > 0).length;
-  const reservedSkus = products.filter((product) => product.reservedQty > 0).length;
-  const inboundPurchaseOrders = procurementOrders.filter((po) => po.purpose === 'Bulk Stock Procurement' &&
-    ['PO Issued', 'Receiving (GRN)', 'Quality Check', 'Partially Received'].includes(po.stage));
-  const goodsFlow = orders.filter((order) => order.status !== 'Cancelled' && order.status !== 'Draft')
-    .flatMap((order) => getOrderSourcingLines(order, procurementOrders)
-      .filter((line) => line.directRequired > 0).map((line) => ({ order, ...line })));
-  const lowStockProducts = useMemo(
-    () => products.filter((p) => p.availableQty < p.reorderPoint),
-    [products]
-  );
-  const expiringBatches = useMemo(
-    () => stockBatches.filter((b) => b.daysToExpiry <= 7),
-    [stockBatches]
-  );
-  const stockByCategory = useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const batch of stockBatches) totals.set(products.find((product) => product.id === batch.productId)?.category ?? 'Uncategorized',
-      (totals.get(products.find((product) => product.id === batch.productId)?.category ?? 'Uncategorized') ?? 0) + batch.availableQty * batch.unitCostKes);
-    return [...totals].map(([category, value]) => ({ category, value }));
-  }, [products, stockBatches]);
-  const stockValueKes = stockBatches.reduce((sum, batch) => sum + batch.availableQty * batch.unitCostKes, 0);
-  const movementTypes = useMemo(() => ['Receipt (GRN)', 'Order Pick', 'Transfer', 'Adjustment', 'Wastage']
-    .map((type) => ({ type, count: stockMovements.filter((movement) => movement.type === type).length })), [stockMovements]);
+  useEffect(() => {
+    const timeout = setTimeout(() => setSearchTerm(search.trim()), 300);
+    return () => clearTimeout(timeout);
+  }, [search]);
 
-  const filteredBatches = useMemo(() => {
-    return stockBatches.filter((b) => {
-      let matchesRisk = true;
-      if (batchFilter === 'at-risk' || batchFilter === 'expiring') {
-        matchesRisk = b.daysToExpiry <= 7 || b.status === 'Expiring Soon';
+  const query = useMemo(() => inventoryQueryString({
+    tab, warehouseId, search: searchTerm, risk, page, pageSize: 30,
+  }), [tab, warehouseId, searchTerm, risk, page]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setFeedback(null);
+    void fetch(`/api/bos/inventory?${query}`, {
+      cache: "no-store", credentials: "same-origin", signal: controller.signal,
+    }).then(async (response) => {
+      const result = await response.json() as InventorySnapshot & { error?: string };
+      if (!response.ok || !result.ok) throw new Error(result.error ?? "Unable to load current inventory.");
+      return result;
+    }).then((result) => {
+      if (!controller.signal.aborted) setSnapshot(result);
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setSnapshot(null);
+        setFeedback(error instanceof Error ? error.message : "Inventory fetch failed.");
       }
-
-      const q = search.trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        b.batchNumber.toLowerCase().includes(q) ||
-        b.productName.toLowerCase().includes(q) ||
-        b.warehouseName.toLowerCase().includes(q) ||
-        b.binCode.toLowerCase().includes(q);
-
-      return matchesRisk && matchesSearch;
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
-  }, [stockBatches, batchFilter, search]);
+    return () => controller.abort();
+  }, [query, refreshVersion]);
 
-  const handleSubmitMovement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await recordStockMovement({
-      batchId,
-      type: movType,
-      quantityDelta: Number(qtyDelta),
-      reason: reason || `${movType} logged by Warehouse Control`,
-      toLocation: movType === 'Transfer' ? toLocation : undefined,
-    });
-    setFeedback({ msg: res.message, type: res.ok ? 'success' : 'error' });
-    if (res.ok) {
-      setModalOpen(false);
-      setReason('');
-    }
-  };
+  const current = snapshot?.tab === tab && snapshot.page === page ? snapshot : null;
+  const summary = current?.summary;
+  const total = Number(current?.total ?? 0);
+  const pages = Math.max(1, Math.ceil(total / 30));
+  const procurementRestricted = (tab === "direct" || tab === "inbound") &&
+    current?.capabilities.canSeeProcurement === false;
+
+  function switchTab(next: InventoryTab) {
+    setTab(next);
+    setRisk("all");
+    setSearch("");
+    setPage(1);
+  }
 
   return (
     <div className="space-y-6">
-      {/* Page Header (Section 23 & 31) */}
-      <PageHeader
-        title="Inventory"
-        description="Track goods moving directly to customers and manage stock held at warehouses."
-        actions={
-          activeTab !== 'direct-flow' && (can('inventory.adjust') ||
-            can('inventory.transfer') ||
-            can('inventory.receive')) && (
-            <button
-              type="button"
-              onClick={() => setModalOpen(true)}
-              className="ui-button ui-button-primary"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Record Movement / Wastage</span>
-            </button>
-          )
-        }
-      />
+      <PageHeader title="Inventory"
+        description="Live physical inventory, customer reservations, supplier goods flow and audited stock movements."
+        actions={<div className="flex flex-wrap gap-2">
+          <Link href="/fulfillment/stock" className="ui-button ui-button-secondary">
+            Allocate & pick <ArrowRight size={15} />
+          </Link>
+          <Link href="/inventory/controls" className="ui-button ui-button-primary">
+            Stock controls <ArrowRight size={15} />
+          </Link>
+        </div>} />
 
-      <FeedbackBanner
-        message={feedback?.msg || null}
-        type={feedback?.type}
-        onDismiss={() => setFeedback(null)}
-      />
-
-      {/* View Switcher Tabs (Hybrid Operating Models: Direct Procurement vs FEFO Storage) */}
-      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setActiveTab('direct-flow')}
-          aria-pressed={activeTab === 'direct-flow'}
-          className="ui-tab whitespace-nowrap"
-        >
-          Direct goods flow
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('batches')}
-          aria-pressed={activeTab === 'batches'}
-          className="ui-tab whitespace-nowrap"
-        >
-          Stored stock ({stockBatches.length} batches)
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('products')}
-          aria-pressed={activeTab === 'products'}
-          className="ui-tab whitespace-nowrap"
-        >
-          Product Stock Matrix ({products.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('movements')}
-          aria-pressed={activeTab === 'movements'}
-          className="ui-tab whitespace-nowrap"
-        >
-          Wastage & Movements ({stockMovements.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('warehouses')}
-          aria-pressed={activeTab === 'warehouses'}
-          className="ui-tab whitespace-nowrap"
-        >
-          Cold-Chain Facilities
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4">
+        <p className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+          <ShieldCheck size={17} className="text-[var(--brand-accent)]" />
+          Database-backed inventory. No simulated batches, facilities or movements.
+        </p>
+        <button type="button" className="ui-button ui-button-secondary" disabled={loading}
+          onClick={() => setRefreshVersion((currentValue) => currentValue + 1)}>
+          <RefreshCw size={15} /> Refresh
         </button>
       </div>
 
-      {/* Top Decision Summary Metrics (Section 23: Available, Reserved, Incoming, Low Stock, Expiring) */}
-      {activeTab !== 'direct-flow' && <div className="bento-metrics">
-        <KPI
-          label="Available Stock"
-          value={`${availableSkus} SKUs`}
-          sublabel="Net unreserved inventory"
-          tone="positive"
-        />
-        <KPI
-          label="Reserved for Orders"
-          value={`${reservedSkus} SKUs`}
-          sublabel="Allocated to active dispatches"
-          tone="neutral"
-        />
-        <KPI
-          label="Inbound Purchases"
-          value={`${inboundPurchaseOrders.length} POs`}
-          sublabel="Awaiting warehouse receipt"
-          tone="positive"
-        />
-        <KPI
-          label="Low Stock Deficit"
-          value={`${lowStockProducts.length} SKUs`}
-          sublabel="Below contracted buffer"
-          tone={lowStockProducts.length > 0 ? 'warning' : 'positive'}
-        />
-        <KPI
-          label="Expiring <= 7d"
-          value={`${expiringBatches.length} Batches`}
-          sublabel="FEFO priority countdown"
-          tone={expiringBatches.length > 0 ? 'danger' : 'positive'}
-        />
-        <KPI label="Owned stock value" value={`KES ${stockValueKes.toLocaleString('en-KE', { maximumFractionDigits: 2 })}`} sublabel="Available quantity × batch cost" />
+      <FeedbackBanner message={feedback} type="error" onDismiss={() => setFeedback(null)} />
+      <nav aria-label="Inventory views" className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-[var(--border-subtle)] p-1">
+        {inventoryTabs.map((nextTab) =>
+          <button type="button" key={nextTab} aria-pressed={tab === nextTab}
+            className="ui-tab shrink-0 whitespace-nowrap"
+            onClick={() => switchTab(nextTab)}>
+            {labels[nextTab]}
+          </button>)}
+      </nav>
+
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        <label className="ui-label space-y-1">
+          <span>Warehouse scope</span>
+          <select className={formClass} value={warehouseId}
+            onChange={(event) => { setWarehouseId(event.target.value); setPage(1); }}>
+            <option value="">All warehouses</option>
+            {snapshot?.warehouses.map((wh) =>
+              <option key={wh.id} value={wh.id}>{wh.code} · {wh.name} ({wh.status})</option>)}
+          </select>
+        </label>
+        <label className="ui-label space-y-1">
+          <span>Search {labels[tab].toLowerCase()}</span>
+          <span className="relative block">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
+            <input type="search" className={formClass + " pl-9"} value={search}
+              maxLength={120} placeholder="SKU, batch, product, order or facility"
+              onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
+          </span>
+        </label>
+      </div>
+
+      {loading && <p role="status" className="ui-meta">Loading verified inventory from Supabase…</p>}
+
+      {summary && <div className="space-y-4">
+        <div className="bento-metrics">
+          <Stat label="Allocatable SKUs" value={qty(summary.availableSkus)} note="Eligible stock after reservations" />
+          <Stat label="Reserved SKUs" value={qty(summary.reservedSkus)} note="Customer orders awaiting pick" />
+          <Stat label="Below reorder point" value={qty(summary.lowStockSkus)} note="Active products below configured buffer" warning={summary.lowStockSkus > 0} />
+          <Stat label="Expiring in 7 days" value={qty(summary.expiringBatches)} note="Physical batches with expiry dates" warning={summary.expiringBatches > 0} />
+          <Stat label="Expired batches" value={qty(summary.expiredBatches)} note="Not eligible for allocation" warning={summary.expiredBatches > 0} />
+          <Stat label="Physical stock value" value={money(summary.stockValueKes)} note="Recorded batch cost × on-hand" />
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-sm text-[var(--text-secondary)]">
+          <span>Allocatable value: <strong>{money(summary.availableValueKes)}</strong></span>
+          <span>Quality holds: <strong>{qty(summary.quarantinedBatches)} lots</strong></span>
+          {summary.inboundPoCount !== null &&
+            <span>Open inbound POs: <strong>{qty(summary.inboundPoCount)}</strong></span>}
+          <span>Recorded batches: <strong>{qty(summary.batchCount)}</strong></span>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {summary.categoryValue.length > 0 &&
+            <ModuleChart title="Physical stock value by category"
+              subtitle="Actual on-hand batch value (KES)"
+              data={summary.categoryValue} xKey="category"
+              series={[{ key: "value", label: "Stock value (KES)" }]} layout="vertical" />}
+          {summary.movementMix.length > 0 &&
+            <ModuleChart title="Physical ledger entries"
+              subtitle="Transfer movements have an outbound and inbound entry"
+              data={summary.movementMix} xKey="type"
+              series={[{ key: "count", label: "Ledger entries" }]} />}
+        </div>
       </div>}
 
-      {activeTab !== 'direct-flow' && <section aria-label="Inventory analysis" className="grid gap-4 lg:grid-cols-2">
-        <ModuleChart title="Owned stock value" subtitle="Available batch value by product category" data={stockByCategory} xKey="category" series={[{ key: 'value', label: 'Stock value (KES)' }]} layout="vertical" />
-        <ModuleChart title="Stock movement mix" subtitle="Recorded movements by type" data={movementTypes} xKey="type" series={[{ key: 'count', label: 'Movements' }]} />
+      {tab === "batches" &&
+        <div className="flex flex-wrap gap-2">
+          {(["all", "at-risk", "expiring", "expired", "unavailable"] as InventoryRisk[]).map((nextRisk) =>
+            <button type="button" key={nextRisk} className="ui-tab whitespace-nowrap"
+              aria-pressed={risk === nextRisk}
+              onClick={() => { setRisk(nextRisk); setPage(1); }}>
+              {nextRisk === "all" ? "All batches" : nextRisk === "at-risk" ? "At risk" :
+                nextRisk === "expiring" ? "Expiring ≤7d" :
+                nextRisk === "expired" ? "Expired" : "Unavailable"}
+            </button>)}
+        </div>}
+
+      {!loading && current && <section aria-label={labels[tab]} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="ui-section-title">{labels[tab]}</h2>
+          <span className="ui-meta">{qty(total)} persisted records · Page {page} of {pages}</span>
+        </div>
+        {procurementRestricted ?
+          <Card><p className="text-sm text-[var(--text-secondary)]">
+            Direct and inbound purchasing records require procurement.view permission.
+            No purchasing data is displayed for this role.
+          </p></Card>
+        : current.items.length === 0 ?
+          <EmptyState title="No persisted records found"
+            description={searchTerm || warehouseId || risk !== "all"
+              ? "Nothing matches these filters. Clear the search or warehouse scope."
+              : "This view has no live database records yet. Demonstration data is intentionally hidden."} />
+        : tab === "warehouses" ?
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {(current.items as InventoryWarehouse[]).map((item) =>
+              <WarehouseRow key={item.id} item={item} />)}
+          </div>
+        : tab === "direct" || tab === "inbound" ?
+          <div className="grid gap-3 lg:grid-cols-2">
+            {(current.items as InventoryProcurementLine[]).map((item, index) =>
+              <ProcurementRow key={item.documentId + item.sku + index} item={item}
+                direct={tab === "direct"} />)}
+          </div>
+        : <Card padding="p-0" className="divide-y divide-[var(--border-subtle)] overflow-hidden">
+          {tab === "batches" && (current.items as InventoryBatch[]).map((item) =>
+            <BatchRow key={item.id} item={item} />)}
+          {tab === "products" && (current.items as InventoryProduct[]).map((item) =>
+            <ProductRow key={item.id} item={item} canEdit={current.capabilities.canEditProducts} />)}
+          {tab === "movements" && (current.items as InventoryMovement[]).map((item) =>
+            <MovementRow key={item.id} item={item} />)}
+        </Card>}
+        {total > 30 && <div className="flex items-center justify-between gap-3">
+          <button className="ui-button ui-button-secondary" type="button"
+            disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
+            Previous
+          </button>
+          <span className="ui-meta">Showing {qty((page - 1) * 30 + 1)}–{qty(Math.min(page * 30, total))} of {qty(total)}</span>
+          <button className="ui-button ui-button-secondary" type="button"
+            disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>
+            Next
+          </button>
+        </div>}
       </section>}
 
-      {/* Primary Section: Inventory at Risk (Section 23) */}
-      {activeTab !== 'direct-flow' && <section aria-label="Warehouse stock risks">
-        <div className="ui-surface p-4 sm:p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--border-subtle)]">
-            <div className="flex items-center gap-2">
-              <span className="p-1 rounded-full bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]">
-                <AlertTriangle className="w-4 h-4" />
-              </span>
-              <div>
-                <h2 className="ui-section-title">
-                  Perishable batches and stock shortages
-                </h2>
-                <p className="ui-meta">
-                  Take immediate operational action on stock before expiry threshold or school stockout occurs.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {expiringBatches.map((batch) => (
-              <div
-                key={batch.id}
-                className="p-3.5 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tabular text-xs font-semibold text-[var(--brand-accent)]">
-                      {batch.batchNumber}
-                    </span>
-                    <span className="text-xs font-mono-tabular font-bold text-[var(--status-danger-fg)]">
-                      {batch.daysToExpiry}d to Expiry
-                    </span>
-                  </div>
-                  <div className="text-sm font-semibold text-[var(--text-primary)] mt-1">
-                    {batch.productName}
-                  </div>
-                  <div className="ui-meta mt-0.5">
-                    {batch.warehouseName} ({batch.binCode}) ·{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {batch.availableQty} {batch.unit}
-                    </strong>{' '}
-                    available
-                  </div>
-                </div>
-
-                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
-                  <span className="ui-meta">
-                    Earliest FIFO Pick
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBatchId(batch.id);
-                      setMovType('Transfer');
-                      setModalOpen(true);
-                    }}
-                    className="ui-button ui-button-primary ui-button-compact"
-                  >
-                    <span>Fast-Track</span>
-                    <ArrowRight className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            ))}
-
-            {/* Low safety stock alert */}
-            {lowStockProducts.slice(0, 1).map((p) => (
-              <div
-                key={`low-${p.id}`}
-                className="p-3.5 rounded-xl border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tabular text-xs font-semibold text-[var(--status-warning-fg)]">
-                      {p.sku} · Buffer Deficit
-                    </span>
-                    <span className="text-xs font-mono-tabular font-bold text-[var(--status-warning-fg)]">
-                      Below Reorder Point
-                    </span>
-                  </div>
-                  <div className="text-sm font-semibold text-[var(--text-primary)] mt-1">
-                    {p.name}
-                  </div>
-                  <div className="ui-meta mt-0.5">
-                    Available: <strong>{p.availableQty} {p.unit}</strong> (Buffer target: {p.reorderPoint} {p.unit})
-                  </div>
-                </div>
-
-                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
-                  <span className="ui-meta">
-                    Reorder Needed
-                  </span>
-                  {can('procurement.view') && <Link href="/procurement?filter=receiving"
-                    className="ui-button ui-button-secondary">
-                    View purchase receipts <ArrowRight size={15} aria-hidden="true" />
-                  </Link>}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>}
-
-      {activeTab === 'direct-flow' && (
-        <section aria-labelledby="direct-goods-flow" className="space-y-3">
-          <h2 id="direct-goods-flow" className="ui-section-title">Direct goods flow</h2>
-          {goodsFlow.length === 0 && <Card><p className="text-sm text-[var(--text-secondary)]">No customer order lines use direct sourcing.</p></Card>}
-          {goodsFlow.map(({ id, order, item, directRequired, collected, outstanding, uncommitted }) => (
-            <Card key={`${order.id}-${id}`} className="space-y-3">
-              <div className="flex flex-wrap justify-between gap-3">
-                <div>
-                  <h3 className="ui-section-title">{item.productName}</h3>
-                  <p className="text-sm text-[var(--text-secondary)]">{order.orderNumber} · {order.customerName} · Delivery {order.deliveryDate}</p>
-                </div>
-                <StatusBadge status={outstanding === 0 ? 'Collected' : collected > 0 ? 'Partially collected' : 'Awaiting collection'}
-                  tone={outstanding === 0 ? 'success' : 'warning'} />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3 text-sm">
-                <p>{collected.toLocaleString()} / {directRequired.toLocaleString()} {item.unit} collected
-                  {uncommitted > 0 && <span className="text-[var(--text-secondary)]"> · {uncommitted.toLocaleString()} {item.unit} still to order</span>}
-                </p>
-                {outstanding > 0 && can('procurement.view') && <Link
-                  href={`/procurement?order=${encodeURIComponent(order.id)}`}
-                  className="ui-button ui-button-secondary">
-                  View sourcing <ArrowRight size={16} aria-hidden="true" />
-                </Link>}
-              </div>
-            </Card>
-          ))}
-        </section>
-      )}
-
-      {/* Tab 1: FEFO Batch View (Operating Model B) */}
-      {activeTab === 'batches' && (
-        <Card padding="p-0" className="overflow-hidden">
-          <div className="p-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">Filter Batches:</span>
-              <div className="flex items-center gap-1 p-0.5 rounded-full bg-[var(--bg-canvas)]">
-                <button
-                  type="button"
-                  onClick={() => setBatchFilter('all')}
-                  aria-pressed={batchFilter === 'all'}
-                  className="ui-tab whitespace-nowrap"
-                >
-                  All Batches
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBatchFilter('at-risk')}
-                  aria-pressed={batchFilter === 'at-risk'}
-                  className="ui-tab whitespace-nowrap"
-                >
-                  At Risk (&lt;= 7d)
-                </button>
-              </div>
-            </div>
-
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none w-3.5 h-3.5 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Search batches by number or product"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search batch # or produce..."
-                className="ui-field w-full pl-8 pr-3"
-              />
-            </div>
-          </div>
-
-          <div className="hidden md:block overflow-x-auto">
-            <table className="ui-table w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border-subtle)]">
-                  <th className="py-3 px-4">Batch / Lot #</th>
-                  <th className="py-3 px-4">Product & SKU</th>
-                  <th className="py-3 px-4">Warehouse & Bin</th>
-                  <th className="py-3 px-4">Expiry Date</th>
-                  <th className="py-3 px-4 text-right">Available Qty</th>
-                  <th className="py-3 px-4 text-right">Reserved Qty</th>
-                  <th className="py-3 px-4">FEFO Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {filteredBatches.map((b) => (
-                  <tr key={b.id} className="hover:bg-[var(--bg-canvas)]/60 transition-colors">
-                    <td className="py-3.5 px-4 font-mono-tabular font-semibold text-[var(--text-primary)]">
-                      {b.batchNumber}
-                    </td>
-                    <td className="py-3.5 px-4 font-medium text-[var(--text-primary)]">
-                      {b.productName}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div>{b.warehouseName}</div>
-                      <div className="font-mono-tabular ui-meta">
-                        Bin: {b.binCode}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 font-mono-tabular">
-                      <div>{b.expiryDate || 'No expiry date'}</div>
-                      {b.expiryDate && <div
-                        className={`text-xs font-semibold ${
-                          b.daysToExpiry <= 5
-                            ? 'text-[var(--status-danger-fg)]'
-                            : 'text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {b.daysToExpiry}d remaining
-                      </div>}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[var(--text-primary)]">
-                      {b.availableQty.toLocaleString()} {b.unit}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular text-[var(--text-secondary)]">
-                      {b.reservedQty.toLocaleString()} {b.unit}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <StatusBadge status={b.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="md:hidden divide-y divide-[var(--border-subtle)]">
-            {filteredBatches.map((b) => (
-              <div key={b.id} className="p-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono-tabular text-xs font-semibold text-[var(--brand-accent)]">
-                    {b.batchNumber}
-                  </span>
-                  <StatusBadge status={b.status} />
-                </div>
-                <div className="text-xs font-semibold">{b.productName}</div>
-                <div className="ui-meta">
-                  {b.warehouseName} ({b.binCode}){b.expiryDate ? ` · Expires ${b.expiryDate} (${b.daysToExpiry}d)` : ''}
-                </div>
-                <div className="text-xs font-mono-tabular font-semibold">
-                  Available: {b.availableQty.toLocaleString()} {b.unit}
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {/* Tab 2: Stock Table Matrix */}
-      {activeTab === 'products' && (
-        <Card padding="p-0" className="overflow-hidden">
-          <div className="hidden md:block overflow-x-auto">
-            <table className="ui-table w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border-subtle)]">
-                  <th className="py-3 px-4">SKU / Code</th>
-                  <th className="py-3 px-4">Product Name</th>
-                  <th className="py-3 px-4">Category</th>
-                  <th className="py-3 px-4 text-right">Available Qty</th>
-                  <th className="py-3 px-4 text-right">Safety Buffer</th>
-                  <th className="py-3 px-4 text-right">Institutional Price</th>
-                  <th className="py-3 px-4">Stock Posture</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {products.map((p) => {
-                  const isLow = p.availableQty < p.reorderPoint;
-                  return (
-                    <tr key={p.id} className="hover:bg-[var(--bg-canvas)]/60 transition-colors">
-                      <td className="py-3.5 px-4 font-mono-tabular font-semibold text-[var(--text-primary)]">
-                        {p.sku}
-                      </td>
-                      <td className="py-3.5 px-4 font-semibold text-[var(--text-primary)]">
-                        {p.name}
-                      </td>
-                      <td className="py-3.5 px-4 text-[var(--text-secondary)]">
-                        {p.category}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold">
-                        {p.availableQty.toLocaleString()} {p.unit}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono-tabular text-[var(--text-secondary)]">
-                        {p.reorderPoint.toLocaleString()} {p.unit}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[var(--brand-accent)]">
-                        KES {p.pricing.institutionalKes}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`ui-badge ${
-                            isLow
-                              ? 'ui-tone-warning'
-                              : 'ui-tone-success'
-                          }`}
-                        >
-                          {isLow ? 'Safety Buffer Low' : 'Adequate'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      {/* Tab 3: Movements & Spoilage Ledger */}
-      {activeTab === 'movements' && (
-        <Card padding="p-0" className="overflow-hidden">
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {stockMovements.map((m) => (
-              <div
-                key={m.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={m.type} />
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      {m.productName}
-                    </span>
-                    <span className="font-mono-tabular text-[var(--text-secondary)]">
-                      ({m.batchNumber})
-                    </span>
-                  </div>
-                  <div className="ui-meta mt-1">
-                    {m.fromLocation} → {m.toLocation} · Operator: {m.actorName} · {m.reason}
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div
-                    className={`font-mono-tabular text-sm font-semibold ${
-                      m.quantityDelta >= 0
-                        ? 'text-[var(--brand-accent)]'
-                        : 'text-[var(--status-danger-fg)]'
-                    }`}
-                  >
-                    {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta} {m.unit}
-                  </div>
-                  <div className="ui-meta">
-                    {m.timestamp}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {/* Tab 4: Cold-Chain Hub Facilities */}
-      {activeTab === 'warehouses' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            {warehouses.map((wh) => (
-              <Card key={wh.id} className="flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tabular text-xs font-semibold text-[var(--brand-accent)]">
-                      {wh.code}
-                    </span>
-                    <span className="text-xs text-[var(--text-secondary)]">
-                      {wh.zoneType}
-                    </span>
-                  </div>
-                  <h3 className="ui-section-title mt-1">
-                    {wh.name}
-                  </h3>
-                  <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-                    {wh.location}
-                  </p>
-                </div>
-                <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
-                  <span>
-                    Bins: <strong className="font-mono-tabular">{wh.binsCount}</strong>
-                  </span>
-                  <span>
-                    Utilization:{' '}
-                    <strong className="font-mono-tabular text-[var(--brand-accent)]">
-                      {wh.utilizationPct}%
-                    </strong>
-                  </span>
-                  <span className="text-[var(--text-secondary)]">
-                    Lead: {wh.manager.split(' ')[0]}
-                  </span>
-                </div>
-              </Card>
-            ))}
-          </div>
-
-          <Card className="overflow-hidden" padding="p-0">
-            <div className="h-72 relative">
-              <ResilientImage
-                src={IMAGE_PATHS.warehouseColdChain}
-                alt="Nairobi Cold Hub A interior racking and barcoded fresh produce crates"
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-[var(--nav-bg)]/95 via-[var(--nav-bg)]/55 to-transparent p-6 text-[var(--nav-text)]">
-                <div className="text-xs font-semibold text-[var(--nav-active)]">
-                  NAIROBI COLD HUB A · INDUSTRIAL AREA
-                </div>
-                <h3 className="ui-section-title mt-1 text-[var(--nav-text)]">
-                  FEFO Barcoded Cold-Storage & Staging Racks (2°C – 6°C)
-                </h3>
-                <p className="mt-1 max-w-2xl text-sm text-[var(--nav-text)]">
-                  Every inbound cooperative lot receives a batch barcode at Goods Received Note (GRN) inspection. Order picking enforces earliest expiry allocation automatically.
-                </p>
-              </div>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* Movement Modal */}
-      <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Record Stock Movement / Wastage"
-        subtitle="Log an physical count adjustment, inter-hub transfer, GRN receipt, or spoilage quarantine."
-      >
-        <form onSubmit={handleSubmitMovement} className="space-y-4">
-          <div>
-            <label htmlFor="inventory-batch" className="ui-label block mb-1">Target Stock Batch</label>
-            <select id="inventory-batch"
-              value={batchId}
-              onChange={(e) => setBatchId(e.target.value)}
-              className="ui-field w-full"
-            >
-              {stockBatches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.batchNumber} · {b.productName} ({b.availableQty} {b.unit} avail)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="inventory-movement" className="ui-label block mb-1">Movement Type</label>
-              <select id="inventory-movement"
-                value={movType}
-                onChange={(e) => setMovType(e.target.value as StockMovementRecord['type'])}
-                className="ui-field w-full"
-              >
-                <option value="Adjustment">Count Adjustment</option>
-                <option value="Transfer">Inter-Hub Transfer</option>
-                <option value="Wastage">Spoilage / Wastage</option>
-                <option value="Receiving">Inbound GRN Receiving</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="inventory-quantity" className="ui-label block mb-1">Quantity Delta</label>
-              <input id="inventory-quantity"
-                type="number"
-                value={qtyDelta}
-                onChange={(e) => setQtyDelta(Number(e.target.value))}
-                className="ui-field w-full font-mono-tabular"
-              />
-            </div>
-          </div>
-
-          {movType === 'Transfer' && (
-            <div>
-              <label htmlFor="inventory-destination" className="ui-label block mb-1">Destination Facility</label>
-              <select id="inventory-destination"
-                value={toLocation}
-                onChange={(e) => setToLocation(e.target.value)}
-                className="ui-field w-full"
-              >
-                <option value="Westlands Cross-Dock C">Westlands Cross-Dock C</option>
-                <option value="Dry Bulk Hub B (Embakasi)">Dry Bulk Hub B (Embakasi)</option>
-                <option value="Nairobi Cold Hub A">Nairobi Cold Hub A</option>
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="inventory-reason" className="ui-label block mb-1">Operational Reason / Notes</label>
-            <input id="inventory-reason"
-              type="text"
-              placeholder="e.g. Expired batch compost quarantine, school rush transfer..."
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className="ui-field w-full"
-            />
-          </div>
-
-          <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="ui-button ui-button-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="ui-button ui-button-primary"
-            >
-              Save Movement
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <p className="ui-meta">
+        Inventory is calculated from Supabase stock batches and append-only movements. ATP excludes
+        expired, quarantined, inactive and otherwise ineligible stock. Direct procurement never
+        enters a warehouse. Purchasing receipts and customer delivery acceptance are separate workflows.
+      </p>
     </div>
   );
 }
 
 export default function InventoryPage() {
-  return (
-    <Suspense fallback={<div className="p-8 text-center text-xs text-[var(--text-secondary)]">Loading Inventory Workbench...</div>}>
-      <InventoryContent />
-    </Suspense>
-  );
+  return <Suspense fallback={<div className="p-8 text-sm text-[var(--text-secondary)]">
+    Loading Inventory…
+  </div>}><InventoryContent /></Suspense>;
 }

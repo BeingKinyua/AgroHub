@@ -1,19 +1,21 @@
-import { createBrowserClient } from '@supabase/ssr';
-
-export function isSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return Boolean(
-    url &&
-      key &&
-      url.startsWith('https://') &&
-      !url.includes('your-project-ref') &&
-      key !== 'your-supabase-anon-key'
-  );
-}
+import { createBrowserClient } from "@supabase/ssr";
+import { getSupabasePublicEnv } from "./env";
 
 export function createSupabaseBrowserClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
-  return createBrowserClient(url, key);
+  const { url, publishableKey } = getSupabasePublicEnv();
+
+  return createBrowserClient(url, publishableKey);
+}
+
+
+// Supabase invitation verification links return an implicit-flow session in the URL
+// fragment; the PKCE default client intentionally does not consume that callback.
+export function createSupabaseImplicitBrowserClient() {
+  const { url, publishableKey } = getSupabasePublicEnv();
+
+  return createBrowserClient(url, publishableKey, {
+    auth: {
+      flowType: "implicit",
+    },
+  });
 }

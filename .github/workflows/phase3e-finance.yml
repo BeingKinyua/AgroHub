@@ -1,0 +1,119 @@
+name: Phase 3E Finance Database Regression
+
+on:
+  push:
+    branches:
+      - feature/phase-3-finances
+      - feature/phase-3f-integration
+      - develop
+      - staging
+  pull_request:
+    branches:
+      - feature/phase-3-fulfillment
+      - feature/phase-3-finances
+      - feature/phase-3f-integration
+      - develop
+      - staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finance-db-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  finance-schema:
+    name: Fresh finance migration and security smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.4.0
+      - name: Start isolated local Supabase stack
+        run: supabase start
+      - name: Replay all migrations from scratch
+        run: supabase db reset --local
+      - name: Validate Phase 3E schema security invariants
+        run: |
+          DB_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          test -n "$DB_CONTAINER"
+          docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+            < supabase/tests/manual/phase3e/finance_ci_smoke.sql
+      - name: Seed isolated synthetic finance fixtures
+        run: |
+          DB_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          test -n "$DB_CONTAINER"
+          docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+            < supabase/tests/manual/phase3e/ci_seed.sql
+      - name: Verify source-linked invoice, cash, AP and statement transactions
+        run: |
+          DB_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          test -n "$DB_CONTAINER"
+          docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+            < supabase/tests/manual/phase3e/finance_functional.sql
+      - name: Verify finance RBAC and direct-write denial
+        run: |
+          DB_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          test -n "$DB_CONTAINER"
+          docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+            < supabase/tests/manual/phase3e/finance_security.sql
+      - name: Verify prior inventory and fulfillment SQL regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          test -n "$DB_CONTAINER"
+          for script in \
+            supabase/tests/manual/phase3c_picking/pick_functional_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_edge_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_safety_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_security_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_receiving_regression.sql \
+            supabase/tests/manual/phase3c_controls/controls_functional.sql \
+            supabase/tests/manual/phase3c_controls/controls_security.sql \
+            supabase/tests/manual/phase3c_controls/controls_rollback.sql \
+            supabase/tests/manual/phase3c_inventory/read_security.sql \
+            supabase/tests/manual/phase3d/fulfillment_functional.sql \
+            supabase/tests/manual/phase3d/fulfillment_security.sql; do
+            echo "Testing $script"
+            docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < "$script"
+          done
+      - name: Verify two-session inventory and fulfillment concurrency
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 supabase/tests/manual/phase3c_picking/pick_concurrency_test.py
+          python3 supabase/tests/manual/phase3c_controls/controls_concurrency.py
+          python3 supabase/tests/manual/phase3d/fulfillment_concurrency.py
+      - name: Set up Node.js for authenticated HTTP tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install application dependencies
+        run: npm ci
+      - name: Exercise authenticated finance and fulfillment HTTP end-to-end
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY)=')"
+          export TEST_LOCAL_ANON_KEY="$ANON_KEY"
+          export TEST_LOCAL_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+          export TEST_LOCAL_API_URL="http://127.0.0.1:3000"
+          export NEXT_PUBLIC_SUPABASE_URL="http://127.0.0.1:54321"
+          export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$ANON_KEY"
+          export APP_URL="http://127.0.0.1:3000"
+          npm run dev > /tmp/phase3e-next.log 2>&1 &
+          NEXT_PID=$!
+          trap 'kill "$NEXT_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..100}; do
+            if curl -fsS http://127.0.0.1:3000/login >/dev/null; then break; fi
+            sleep 2
+          done
+          node supabase/tests/manual/phase3e/finance_http_e2e.mjs
+      - name: Stop isolated Supabase stack
+        if: always()
+        run: supabase stop --no-backup

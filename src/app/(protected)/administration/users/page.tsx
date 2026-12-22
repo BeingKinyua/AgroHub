@@ -41,6 +41,10 @@ export default function UsersAdministrationPage() {
     can,
     inviteInternalMember,
     updateUserAccountStatus,
+    updateInternalMemberProfile,
+    resendUserInvitation,
+    usersLoading,
+    usersError,
   } = useBos();
 
   const [search, setSearch] = useState('');
@@ -48,6 +52,13 @@ export default function UsersAdministrationPage() {
     useState<'All' | AccountStatus>('All');
   const [roleFilter, setRoleFilter] = useState<string>('All');
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<InternalUser | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editNickname, setEditNickname] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [editBranch, setEditBranch] = useState('');
+  const [editRoleId, setEditRoleId] = useState('');
 
   // Invite form state
   const [fullName, setFullName] = useState('');
@@ -106,6 +117,36 @@ export default function UsersAdministrationPage() {
     }
   };
 
+  const openEdit = (user: InternalUser) => {
+    setEditingUser(user);
+    setEditFullName(user.fullName);
+    setEditNickname(user.nickname);
+    setEditPhone(user.phone);
+    setEditDepartment(user.department);
+    setEditBranch(user.branch);
+    setEditRoleId(user.roleId);
+  };
+
+  const handleEditSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingUser) return;
+    const res = await updateInternalMemberProfile(editingUser.id, {
+      fullName: editFullName.trim(),
+      nickname: editNickname.trim(),
+      phone: editPhone.trim(),
+      department: editDepartment.trim(),
+      branch: editBranch.trim(),
+      ...(can('administration.roles.manage') && { roleId: editRoleId }),
+    });
+    setFeedback({ msg: res.message, type: res.ok ? 'success' : 'error' });
+    if (res.ok) setEditingUser(null);
+  };
+
+  const handleResendInvitation = async (user: InternalUser) => {
+    const res = await resendUserInvitation(user.id);
+    setFeedback({ msg: res.message, type: res.ok ? 'success' : 'error' });
+  };
+
   return (
     <div>
       <PageHeader
@@ -129,6 +170,11 @@ export default function UsersAdministrationPage() {
         message={feedback?.msg || null}
         type={feedback?.type}
         onDismiss={() => setFeedback(null)}
+      />
+      <FeedbackBanner
+        message={usersError}
+        type="error"
+        onDismiss={() => undefined}
       />
 
       {/* KPI Row */}
@@ -252,7 +298,14 @@ export default function UsersAdministrationPage() {
         </div>
       </FilterBar>
 
-      {filteredUsers.length === 0 ? (
+      {usersLoading ? (
+        <div role="status" className="py-10 text-center ui-meta">Loading the persisted user directory…</div>
+      ) : usersError ? (
+        <EmptyState
+          title="User directory unavailable"
+          description="The directory could not be loaded from the server. Refresh this page before making account changes."
+        />
+      ) : filteredUsers.length === 0 ? (
         <EmptyState
           title="No internal operators matched your filter"
           description="Adjust your search query or account status filter to view directory members."
@@ -322,7 +375,11 @@ export default function UsersAdministrationPage() {
                     <td className="py-3.5 px-4 text-right">
                       {can('administration.users.edit') ? (
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {u.status !== 'Active' && (
+                          <button type="button" onClick={() => openEdit(u)} className="ui-button ui-button-secondary ui-button-compact">Edit profile</button>
+                          {u.status === 'Invited' && (
+                            <button type="button" onClick={() => void handleResendInvitation(u)} className="ui-button ui-button-secondary ui-button-compact">Resend invite</button>
+                          )}
+                          {u.status !== 'Active' && u.status !== 'Invited' && (
                             <button
                               type="button"
                               onClick={() =>
@@ -408,7 +465,11 @@ export default function UsersAdministrationPage() {
 
                 {can('administration.users.edit') && (
                   <div className="flex items-center gap-2 pt-1">
-                    {u.status !== 'Active' && (
+                    <button type="button" onClick={() => openEdit(u)} className="ui-button ui-button-secondary ui-button-compact">Edit profile</button>
+                    {u.status === 'Invited' && (
+                      <button type="button" onClick={() => void handleResendInvitation(u)} className="ui-button ui-button-secondary ui-button-compact">Resend invite</button>
+                    )}
+                    {u.status !== 'Active' && u.status !== 'Invited' && (
                       <button
                         type="button"
                         onClick={() =>
@@ -585,6 +646,50 @@ export default function UsersAdministrationPage() {
               <Plus className="w-4 h-4" />
               <span>Send Workspace Invitation</span>
             </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(editingUser)}
+        onClose={() => setEditingUser(null)}
+        title="Edit operator profile"
+        subtitle={editingUser?.email || "Update the persisted operator details."}
+      >
+        <form onSubmit={handleEditSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="administration/edit-name" className="ui-label block mb-1">Full name</label>
+              <input id="administration/edit-name" required value={editFullName} onChange={(event) => setEditFullName(event.target.value)} className="ui-field w-full" />
+            </div>
+            <div>
+              <label htmlFor="administration/edit-nickname" className="ui-label block mb-1">Nickname</label>
+              <input id="administration/edit-nickname" required value={editNickname} onChange={(event) => setEditNickname(event.target.value)} className="ui-field w-full" />
+            </div>
+            <div>
+              <label htmlFor="administration/edit-phone" className="ui-label block mb-1">Phone</label>
+              <input id="administration/edit-phone" value={editPhone} onChange={(event) => setEditPhone(event.target.value)} className="ui-field w-full" />
+            </div>
+            <div>
+              <label htmlFor="administration/edit-department" className="ui-label block mb-1">Department</label>
+              <input id="administration/edit-department" required value={editDepartment} onChange={(event) => setEditDepartment(event.target.value)} className="ui-field w-full" />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="administration/edit-branch" className="ui-label block mb-1">Assigned branch</label>
+            <input id="administration/edit-branch" required value={editBranch} onChange={(event) => setEditBranch(event.target.value)} className="ui-field w-full" />
+          </div>
+          {can('administration.roles.manage') && (
+            <div>
+              <label htmlFor="administration/edit-role" className="ui-label block mb-1">RBAC role</label>
+              <select id="administration/edit-role" value={editRoleId} onChange={(event) => setEditRoleId(event.target.value)} className="ui-field w-full">
+                {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEditingUser(null)} className="ui-button ui-button-secondary">Cancel</button>
+            <button type="submit" className="ui-button ui-button-primary">Save profile</button>
           </div>
         </form>
       </Modal>

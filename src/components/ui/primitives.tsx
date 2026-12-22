@@ -1293,7 +1293,7 @@ export function ImageUploadZone({
               className="w-full h-full object-cover"
             />
             <span className="absolute inset-x-1 bottom-1 rounded bg-[var(--nav-bg)]/90 px-1 py-0.5 text-center text-xs font-medium text-[var(--nav-active)]">
-              Local Preview
+              Selected Image
             </span>
           </div>
 
@@ -1306,8 +1306,7 @@ export function ImageUploadZone({
               <span>Image Attached for Record</span>
             </div>
             <p className="ui-meta">
-              Frontend preview active. In production, this image streams to
-              Supabase Storage with CDN optimization.
+              This image uploads to Supabase Storage when you save the product.
             </p>
 
             <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
