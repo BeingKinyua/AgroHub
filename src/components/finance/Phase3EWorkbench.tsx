@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent} from "react";
 import Link from "next/link";
+import {EmptyState, KPI, PageHeader, StatusBadge} from "@/components/ui/primitives";
 import {useSearchParams} from "next/navigation";
 import type {
  FinanceActionInput,FinanceSnapshot,FinanceInvoice,
@@ -17,19 +18,19 @@ const n=(value:number|undefined|null)=>Number(value??0).toLocaleString("en-KE",{
 const dateToday=()=>new Intl.DateTimeFormat("sv-SE",{
  timeZone:"Africa/Nairobi",year:"numeric",month:"2-digit",day:"2-digit",
 }).format(new Date());
-const cls="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] p-3 text-sm text-[var(--text-primary)]";
-const panel="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface)] p-5 space-y-4";
-const primary="rounded-xl bg-[var(--text-primary)] px-4 py-2.5 text-sm font-medium text-[var(--surface)] disabled:opacity-50";
-const secondary="rounded-xl border border-[var(--border-subtle)] px-4 py-2.5 text-sm font-medium disabled:opacity-50";
-const label="block space-y-1 text-xs font-medium text-[var(--text-secondary)]";
+const cls="ui-field w-full";
+const panel="ui-surface space-y-4 rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4 sm:p-5";
+const primary="ui-button ui-button-primary";
+const secondary="ui-button ui-button-secondary";
+const label="ui-label grid gap-1";
 const methods:PayMethod[]=["M-Pesa Paybill","M-Pesa Till","Bank EFT / RTGS",
  "Corporate Cheque","Cash","Other"];
 const header=(title:string,description:string)=><div className="space-y-1">
  <h2 className="text-lg font-semibold">{title}</h2>
  <p className="text-sm text-[var(--text-secondary)]">{description}</p>
 </div>;
-const badge=(status:string)=><span className="rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-xs">{status}</span>;
-const empty=(text:string)=><p className="rounded-xl border border-dashed border-[var(--border-subtle)] p-5 text-sm text-[var(--text-secondary)]">{text}</p>;
+const badge=(status:string)=><StatusBadge status={status}/>;
+const empty=(text:string)=><EmptyState title={text} description="There are no matching records for this workspace."/>;
 function Select({value,onChange,options,placeholder}:{
  value:string;onChange:(value:string)=>void;
  options:Array<{value:string;label:string}>;placeholder:string
@@ -40,11 +41,7 @@ function Select({value,onChange,options,placeholder}:{
  </select>;
 }
 function Metric({name,value,detail}:{name:string;value:string;detail?:string}){
- return <div className={panel}>
-  <div className="text-xs text-[var(--text-secondary)]">{name}</div>
-  <div className="text-xl font-semibold">{value}</div>
-  {detail&&<div className="text-xs text-[var(--text-secondary)]">{detail}</div>}
- </div>;
+ return <KPI label={name} value={value} sublabel={detail}/>;
 }
 export function Phase3EWorkbench({section}:{section:Section}){
  const params=useSearchParams();
@@ -250,28 +247,24 @@ export function Phase3EWorkbench({section}:{section:Section}){
  const totalBilled=useMemo(()=>invoices.reduce((a,x)=>a+Number(x.totalKes),0),[invoices]);
 
  return <div className="space-y-6">
-  <header className="flex flex-wrap items-start justify-between gap-4">
-   <div><h1 className="text-2xl font-semibold">
-    {section==="finance"?"Financial command center":section==="invoices"?
-     "Customer invoices":"Payments and allocations"}
-   </h1><p className="mt-1 text-sm text-[var(--text-secondary)]">
-    Persistent accounts receivable, supplier payables, cash allocations and bank reconciliation.
-   </p></div>
-   <button className={secondary} disabled={loading||busy}
-    onClick={()=>setRefresh(x=>x+1)}>{loading?"Loading…":"Refresh ledger"}</button>
-  </header>
-  <nav aria-label="Finance workspaces" className="flex flex-wrap gap-2">
-   <Link href="/finance" className={section==="finance"?primary:secondary}>Accounts overview</Link>
-   <Link href="/invoices" className={section==="invoices"?primary:secondary}>Customer invoices</Link>
-   <Link href="/payments" className={section==="payments"?primary:secondary}>Payments</Link>
-   <Link href="/fulfillment" className={secondary}>Verified deliveries</Link>
-   <Link href="/procurement" className={secondary}>Procurement</Link>
+  <PageHeader
+   title={section==="finance"?"Financial command center":section==="invoices"?"Customer invoices":"Payments and allocations"}
+   description="Persistent accounts receivable, supplier payables, cash allocations and bank reconciliation."
+   actions={<button type="button" className={secondary} disabled={loading||busy}
+    onClick={()=>setRefresh(x=>x+1)}>{loading?"Loading…":"Refresh ledger"}</button>}
+  />
+  <nav aria-label="Finance workspaces" className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-3">
+   <Link href="/finance" className="ui-tab" aria-current={section==="finance"?"page":undefined}>Accounts overview</Link>
+   <Link href="/invoices" className="ui-tab" aria-current={section==="invoices"?"page":undefined}>Customer invoices</Link>
+   <Link href="/payments" className="ui-tab" aria-current={section==="payments"?"page":undefined}>Payments</Link>
+   <Link href="/fulfillment" className="ui-tab">Verified deliveries</Link>
+   <Link href="/procurement" className="ui-tab">Procurement</Link>
   </nav>
-  <p className="rounded-xl border border-[var(--border-subtle)] p-3 text-xs text-[var(--text-secondary)]">
+  <p role="note" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-sm text-[var(--text-secondary)]">
    Invoices use verified accepted quantities only. Payments are manually recorded cash
    events until reconciled against an external statement. No M-Pesa or bank automation is implied.
   </p>
-  {notice&&<div role={notice.error?"alert":"status"} className="rounded-xl border border-[var(--border-subtle)] p-4 text-sm">
+  {notice&&<div role={notice.error?"alert":"status"} className={notice.error?"rounded-[var(--radius-card)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-4 text-sm text-[var(--status-danger-fg)]":"rounded-[var(--radius-card)] border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-4 text-sm text-[var(--status-success-fg)]"}>
    <strong>{notice.error?"Transaction needs attention":"Database transaction posted"}</strong>
    <p className="mt-1 whitespace-pre-wrap">{notice.text}</p>
   </div>}
@@ -321,7 +314,7 @@ export function Phase3EWorkbench({section}:{section:Section}){
       checked={showOpenOnly} onChange={e=>setShowOpenOnly(e.target.checked)}/>Open only</label>
     </div>
     {filteredInvoices.length===0?empty("No invoices match this filter."):
-     <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+     <div className="overflow-x-auto"><table className="ui-table text-left">
       <thead><tr className="border-b border-[var(--border-subtle)]">
        <th className="p-2">Invoice / customer</th><th>Total</th><th>Paid</th><th>Open</th><th>Due</th><th>Status</th>
       </tr></thead><tbody>{filteredInvoices.map(i=><tr key={i.id}
@@ -397,7 +390,7 @@ export function Phase3EWorkbench({section}:{section:Section}){
       <Metric name="Closing net balance" value={money(statement.closingBalanceKes)}/>
      </div>
      {statement.entries.length===0?empty("No invoices or receipts in this period."):
-      <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+      <div className="overflow-x-auto"><table className="ui-table text-left">
        <thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Charges</th>
         <th>Receipts</th><th>Running balance</th></tr></thead>
        <tbody>{statement.entries.map(x=><tr key={x.id}
@@ -541,7 +534,7 @@ export function Phase3EWorkbench({section}:{section:Section}){
    <section className={panel}>
     {header("Recorded cash ledger","A Posted entry is recorded but not yet externally reconciled.")}
     {payments.length===0?empty("No customer or supplier cash events have been recorded."):
-     <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+     <div className="overflow-x-auto"><table className="ui-table text-left">
       <thead><tr className="border-b border-[var(--border-subtle)]">
        <th>Reference</th><th>Date / method</th><th>Counterparty</th><th>Cash</th>
        <th>Applied</th><th>Unapplied</th><th>Status</th>
@@ -593,7 +586,7 @@ function InvoiceDetail({invoice,lines,canRecord}:{
     <p>Due: {invoice.dueDate}</p><p>{invoice.paymentTerms}</p>
    </div>
   </div>
-  <div className="overflow-x-auto"><table className="w-full text-left">
+  <div className="overflow-x-auto"><table className="ui-table text-left">
    <thead><tr className="border-b border-[var(--border-subtle)]">
     <th>Accepted product</th><th>Qty</th><th>Unit price</th><th>Line total</th>
    </tr></thead><tbody>{lines.map(l=><tr className="border-b border-[var(--border-subtle)]" key={l.id}>

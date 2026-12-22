@@ -159,6 +159,7 @@ function CustomersDirectory() {
         </label>
       </div>
 
+      <p role="status" className="ui-meta mb-3">{visibleCustomers.length} customer account{visibleCustomers.length === 1 ? '' : 's'} shown</p>
       {visibleCustomers.length === 0 ? (
         <EmptyState title="No matching customer accounts" description="Try another search or account type." />
       ) : (
