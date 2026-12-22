@@ -57,6 +57,7 @@ import { canAccessDeliveryRun } from "@/lib/services/delivery-workflow";
 import { PermissionKey } from "@/types/domain/bos";
 import { ROUTE_REQUIRED_PERMISSION } from "@/lib/permissions/rbac";
 import { usesLegacyBusinessData } from "@/lib/features/phase3f/legacy-data-routes";
+import { persistentUnfulfilledBadge } from "@/components/orders/order-presentation";
 import {
   Avatar,
   Breadcrumbs,
@@ -282,6 +283,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ).length;
 
   const unverifiedDocsCount = documents.filter((d) => !d.verified).length;
+  const [persistedUnfulfilledCount, setPersistedUnfulfilledCount] = useState<number | null>(null);
+  const mayViewPersistentOrders = isInitialized && Boolean(currentUser) && can("orders.view");
+
+  useEffect(() => {
+    if (!mayViewPersistentOrders) {
+      setPersistedUnfulfilledCount(null);
+      return;
+    }
+    let active = true;
+    const refreshPersistentCount = async () => {
+      try {
+        const response = await fetch("/api/bos/fulfillment", { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) throw new Error("Persistent orders unavailable");
+        const result = await response.json() as { ok?: boolean; orders?: Array<{ status: string }> };
+        if (!result.ok || !Array.isArray(result.orders)) throw new Error("Incomplete order snapshot");
+        if (active) {
+          // The existing endpoint returns at most 100 orders. Do not present a partial total as exact.
+          setPersistedUnfulfilledCount(persistentUnfulfilledBadge(result.orders));
+        }
+      } catch {
+        if (active) setPersistedUnfulfilledCount(null);
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void refreshPersistentCount(); };
+    void refreshPersistentCount();
+    window.addEventListener("focus", refreshPersistentCount);
+    window.addEventListener("agrohub:orders-updated", refreshPersistentCount);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshPersistentCount);
+      window.removeEventListener("agrohub:orders-updated", refreshPersistentCount);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [mayViewPersistentOrders, currentUser?.id]);
 
   const navGroups: NavGroup[] = useMemo(
     () => [
@@ -304,12 +340,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             href: "/orders",
             permission: "orders.view",
             icon: ShoppingBag,
-            badgeCount: orders.filter(
-              (o) =>
-                !["Draft", "Delivered", "Closed", "Cancelled"].includes(
-                  o.status,
-                ),
-            ).length,
+            badgeCount: persistedUnfulfilledCount ?? undefined,
           },
           {
             label: "Customers",
@@ -437,7 +468,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ],
       },
     ],
-    [orders, pendingApprovalsCount, unverifiedDocsCount],
+    [persistedUnfulfilledCount, pendingApprovalsCount, unverifiedDocsCount],
   );
 
   // Filter nav groups by RBAC permissions
@@ -880,7 +911,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                       {!sidebarCollapsed &&
                         item.badgeCount !== undefined &&
-                        item.badgeCount > 0 && (
+                        (item.href === "/orders" || item.badgeCount > 0) && (
                           <span className="font-mono-tabular text-xs px-1.5 py-0.5 rounded-full bg-[var(--nav-surface)] text-[var(--nav-text)] border border-[var(--nav-border)]">
                             {item.badgeCount}
                           </span>
@@ -902,7 +933,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <div key={item.href} className="flex justify-center">
                         <Tooltip
                           label={
-                            item.badgeCount
+                            item.badgeCount !== undefined && (item.href === "/orders" || item.badgeCount > 0)
                               ? `${item.label} (${item.badgeCount})`
                               : item.label
                           }
@@ -1078,7 +1109,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             <span>{item.label}</span>
                           </div>
                           {item.badgeCount !== undefined &&
-                            item.badgeCount > 0 && (
+                            (item.href === "/orders" || item.badgeCount > 0) && (
                               <span className="font-mono-tabular text-xs px-1.5 py-0.5 rounded bg-[var(--nav-surface)] text-[var(--nav-text)]">
                                 {item.badgeCount}
                               </span>
