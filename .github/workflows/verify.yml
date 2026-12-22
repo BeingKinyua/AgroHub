@@ -10,6 +10,7 @@ on:
       - feature/phase-3-fulfillment
       - feature/phase-3-finances
       - feature/phase-3f-integration
+      - feature/phase-3-ui
   pull_request:
     branches:
       - develop
@@ -19,6 +20,7 @@ on:
       - feature/phase-3-fulfillment
       - feature/phase-3-finances
       - feature/phase-3f-integration
+      - feature/phase-3-ui
 
 permissions:
   contents: read

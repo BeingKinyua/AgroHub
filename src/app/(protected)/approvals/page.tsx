@@ -32,6 +32,7 @@ function ApprovalsContent() {
 
   const [filterMode, setFilterMode] = useState<'pending' | 'resolved' | 'all'>('pending');
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     msg: string;
     type: 'success' | 'error';
@@ -50,9 +51,15 @@ function ApprovalsContent() {
     id: string,
     decision: 'Approved' | 'Rejected'
   ) => {
-    const comment = comments[id] || `${decision} via Governance Decision Center`;
-    const res = await resolveApproval(id, decision, comment);
-    setFeedback({ msg: res.message, type: res.ok ? 'success' : 'error' });
+    if (submittingId) return;
+    setSubmittingId(id);
+    try {
+      const comment = comments[id] || `${decision} via Governance Decision Center`;
+      const res = await resolveApproval(id, decision, comment);
+      setFeedback({ msg: res.message, type: res.ok ? 'success' : 'error' });
+    } finally {
+      setSubmittingId(null);
+    }
   };
 
   const pendingApprovals = useMemo(
@@ -108,6 +115,9 @@ function ApprovalsContent() {
         description="Review purchase orders, pricing overrides, and other requests that require approval."
       />
 
+      <p role="note" className="mb-4 rounded-[var(--radius-card)] border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning-fg)]">
+        Risk descriptions are illustrative guidance, not a live financial risk calculation. Confirm the linked transaction before making a decision.
+      </p>
       <FeedbackBanner
         message={feedback?.msg || null}
         type={feedback?.type}
@@ -286,6 +296,7 @@ function ApprovalsContent() {
                         <button
                           type="button"
                           onClick={() => handleDecision(apr.id, 'Rejected')}
+                          disabled={submittingId !== null}
                           className="ui-button ui-button-danger"
                         >
                           <XCircle className="w-4 h-4" />
@@ -295,6 +306,7 @@ function ApprovalsContent() {
                         <button
                           type="button"
                           onClick={() => handleDecision(apr.id, 'Approved')}
+                          disabled={submittingId !== null}
                           className="ui-button ui-button-primary"
                         >
                           <CheckCircle2 className="w-4 h-4" />

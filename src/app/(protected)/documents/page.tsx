@@ -96,7 +96,7 @@ export default function DocumentsPage() {
     <div>
       <PageHeader
         title="Documents"
-        description="Find delivery proofs, goods received notes, certificates, and invoices."
+        description="Review and index operational document references. File storage is not yet connected in this workspace."
         actions={
           can('documents.manage') && (
             <button
@@ -105,7 +105,7 @@ export default function DocumentsPage() {
               className="ui-button ui-button-primary"
             >
               <Upload className="w-4 h-4" />
-              <span>Upload Document</span>
+              <span>Index Document</span>
             </button>
           )
         }
@@ -122,7 +122,7 @@ export default function DocumentsPage() {
         <KPI
           label="Total Vault Records"
           value={`${documents.length} Files`}
-          sublabel="Indexed across 4 private storage buckets"
+          sublabel="Document metadata in this workspace"
           tone="positive"
         />
         <KPI
@@ -140,9 +140,9 @@ export default function DocumentsPage() {
           }
         />
         <KPI
-          label="Storage Security Policy"
-          value="Private RLS"
-          sublabel="Supabase Storage bucket isolation"
+          label="Document storage"
+          value="Not connected"
+          sublabel="This registry currently indexes metadata only"
           tone="neutral"
         />
       </div>
@@ -205,9 +205,9 @@ export default function DocumentsPage() {
       {filteredDocs.length === 0 ? (
         <EmptyState
           title="No operational documents matched your filter"
-          description="Try clearing the category filter or upload a new compliance document."
+          description="Try clearing the category filter or index a document record."
           actionLabel={
-            can('documents.manage') ? 'Upload Document' : undefined
+            can('documents.manage') ? 'Index Document' : undefined
           }
           onAction={
             can('documents.manage') ? () => setUploadOpen(true) : undefined
@@ -365,8 +365,8 @@ export default function DocumentsPage() {
       <Modal
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
-        title="Upload Operational or Compliance Document"
-        subtitle="Files are indexed into private Supabase Storage buckets and linked to BOS records."
+        title="Index Operational Document"
+        subtitle="This action creates a document metadata record; it does not upload a file."
       >
         <form onSubmit={handleUpload} className="space-y-4">
           <div>
@@ -430,7 +430,7 @@ export default function DocumentsPage() {
               className="ui-button ui-button-primary"
             >
               <Plus className="w-4 h-4" />
-              <span>Index Document Record</span>
+              <span>Save Document Record</span>
             </button>
           </div>
         </form>
@@ -489,12 +489,11 @@ export default function DocumentsPage() {
             <div className="p-5 rounded-xl border border-dashed border-[var(--border-subtle)] text-center space-y-2">
               <FileText className="w-7 h-7 text-[var(--brand-accent)] mx-auto" />
               <div className="font-semibold text-[var(--text-primary)]">
-                Digital Compliance Archive Preview
+                Document Record Details
               </div>
               <p className="ui-meta max-w-sm mx-auto">
-                Signed PDF/A artifact ({previewDoc.fileSize}) stored in private
-                bucket <code>{previewDoc.storageBucket}</code> with SHA-256
-                integrity checksum.
+                This record contains document metadata only. File content, signatures,
+                storage verification, and integrity checks are not available in this workspace.
               </p>
             </div>
           </div>
@@ -511,7 +510,7 @@ export default function DocumentsPage() {
             ? `${deleteTarget.docNumber} · ${deleteTarget.title}`
             : ''
         }
-        consequence="Removing this document unlinks it from its operational transaction and records an immutable entry in the system Audit Trail."
+        consequence="This removes the metadata record from the current workspace. Do not treat it as a verified deletion of a stored file."
         confirmLabel="Remove Document"
         destructive
         onConfirm={async () => {

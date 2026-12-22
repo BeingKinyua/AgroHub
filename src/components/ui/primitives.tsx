@@ -755,9 +755,9 @@ export function PageHeader({
   return (
     <div
       data-gsap-reveal
-      className="mb-6 flex flex-col justify-between gap-4 pb-5 lg:flex-row lg:items-center"
+      className="mb-6 flex min-w-0 flex-col justify-between gap-4 pb-5 lg:flex-row lg:items-center"
     >
-      <div>
+      <div className="min-w-0">
         {kicker && <div className="ui-meta mb-1 font-medium">{kicker}</div>}
         <h1 className="ui-page-title">{title}</h1>
         <p className="text-sm text-[var(--text-secondary)] mt-1 max-w-2xl">

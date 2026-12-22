@@ -98,6 +98,7 @@ export default function ReportsPage() {
             <ModuleChart title="Itemized sales by category" subtitle="Invoice line totals · unitemized invoices are excluded" data={report.categories.map((row) => ({ category: row.category, amount: row.amountKes }))} xKey="category" series={[{ key: 'amount', label: 'Sales (KES)' }]} layout="vertical" />
           </section>
 
+          <p className="ui-meta" role="status">{report.invoices.length} invoice{report.invoices.length === 1 ? '' : 's'} in this reporting period.</p>
           {report.invoices.length ? (
             <Card padding="p-4 sm:p-5">
               <div className="flex flex-wrap items-end justify-between gap-3">

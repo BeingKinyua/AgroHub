@@ -18,7 +18,6 @@ import {
 import { useBos } from '@/lib/services/bos-context';
 import { DriverRecord, VehicleRecord } from '@/types/domain/bos';
 import {
-  Breadcrumbs,
   EmptyState,
   Modal,
   PageHeader,
@@ -192,13 +191,6 @@ export default function FleetPage() {
 
   return (
     <div className="space-y-6">
-      <Breadcrumbs
-        items={[
-          { label: 'Operations', href: '/fulfillment' },
-          { label: 'Fleet & Driver Directory' },
-        ]}
-      />
-
       <PageHeader
         kicker="FLEET & LOGISTICS DIRECTORY"
         title="Fleet & Driver Directory"
@@ -250,6 +242,7 @@ export default function FleetPage() {
             type="button"
             onClick={() => {
               setActiveTab('vehicles');
+              setSearchQuery('');
               setStatusFilter('All');
             }}
             aria-pressed={activeTab === 'vehicles'}
@@ -261,6 +254,7 @@ export default function FleetPage() {
             type="button"
             onClick={() => {
               setActiveTab('drivers');
+              setSearchQuery('');
               setStatusFilter('All');
             }}
             aria-pressed={activeTab === 'drivers'}
@@ -311,7 +305,7 @@ export default function FleetPage() {
 
       {/* Vehicles Table */}
       {activeTab === 'vehicles' && (
-        <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xs">
+        <div className="overflow-x-auto rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xs">
           <table className="ui-table min-w-full">
             <thead className="bg-[var(--bg-canvas)]">
               <tr>
@@ -392,7 +386,7 @@ export default function FleetPage() {
 
       {/* Drivers Table */}
       {activeTab === 'drivers' && (
-        <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xs">
+        <div className="overflow-x-auto rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xs">
           <table className="ui-table min-w-full">
             <thead className="bg-[var(--bg-canvas)]">
               <tr>
