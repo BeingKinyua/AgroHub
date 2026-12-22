@@ -60,6 +60,34 @@ jobs:
           test -n "$DB_CONTAINER"
           docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
             < supabase/tests/manual/phase3e/finance_security.sql
+      - name: Verify prior inventory and fulfillment SQL regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' | head -n 1)"
+          test -n "$DB_CONTAINER"
+          for script in \
+            supabase/tests/manual/phase3c_picking/pick_functional_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_edge_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_safety_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_security_test.sql \
+            supabase/tests/manual/phase3c_picking/pick_receiving_regression.sql \
+            supabase/tests/manual/phase3c_controls/controls_functional.sql \
+            supabase/tests/manual/phase3c_controls/controls_security.sql \
+            supabase/tests/manual/phase3c_controls/controls_rollback.sql \
+            supabase/tests/manual/phase3c_inventory/read_security.sql \
+            supabase/tests/manual/phase3d/fulfillment_functional.sql \
+            supabase/tests/manual/phase3d/fulfillment_security.sql; do
+            echo "Testing $script"
+            docker exec -i "$DB_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < "$script"
+          done
+      - name: Verify two-session inventory and fulfillment concurrency
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 supabase/tests/manual/phase3c_picking/pick_concurrency_test.py
+          python3 supabase/tests/manual/phase3c_controls/controls_concurrency.py
+          python3 supabase/tests/manual/phase3d/fulfillment_concurrency.py
       - name: Set up Node.js for authenticated HTTP tests
         uses: actions/setup-node@v4
         with:

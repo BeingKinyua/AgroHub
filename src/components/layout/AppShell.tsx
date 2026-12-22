@@ -1597,6 +1597,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="ui-field w-full pl-9"
           />
         </label>
+        <p className="mt-2 text-xs text-[var(--text-secondary)]" role="status">
+          Search currently uses legacy demonstration records. Results are not a verified view of persisted orders, invoices or stock.
+        </p>
         {searchQuery.trim() &&
           (searchResults.length ? (
             <ul className="mt-2 divide-y divide-[var(--border-subtle)]">

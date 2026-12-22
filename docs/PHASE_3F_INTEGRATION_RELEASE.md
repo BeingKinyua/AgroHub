@@ -16,18 +16,26 @@ Integrate the cumulative Phase 2/3 application into a shared development baselin
 - [x] Run full `npm test` on the integration branch: process exited 0, including 85/85 business-rule assertions, 57 fulfillment, 49 sourcing, 80 finance, and additional contract suites.
 - [x] Local TypeScript check, full regression suite, and Next.js production build completed with exit code 0.
 - [x] First integration-branch GitHub `Verify` CI passed including fresh migration replay.
-- [x] Finance CI exposed UTC/Nairobi midnight date mismatch in the authenticated customer-statement test; fixed the test fixture date helper, added boundary regression checks. Awaiting CI rerun.
-- [x] Explicitly label legacy-data routes in the application shell to prevent misleading financial/operational use; remaining legacy state migration is still pending.
-- [ ] Execute authenticated HTTP end-to-end tests against local Supabase and Next.js.
-- [ ] Run all applicable earlier-phase integration and concurrency suites.
-- [ ] Audit and remove production-facing legacy mock-state dependencies.
-- [ ] Validate deployment environment and hosted database isolation.
+- [x] Finance CI exposed UTC/Nairobi midnight date mismatch in the authenticated customer-statement test; corrected the fixture date helper, added boundary tests, and passed rerun [#50905962770](https://github.com/BeingKinyua/AgroHub/actions/runs/50905962770). [Verify #50905962799](https://github.com/BeingKinyua/AgroHub/actions/runs/50905962799) also passed.
+- [x] Explicitly label legacy-data routes and the global-search modal in the application shell to prevent misleading financial/operational use; remaining legacy state migration is still pending.
+- [x] Isolated GitHub finance HTTP E2E test passed on commit `fabbf5d` after the Nairobi-calendar correction (includes authorized pages, source-aware fulfillment, 80 finance/POD assertions and fixture cleanup).
+- [ ] Local-device authenticated HTTP E2E rerun; device-side execution approval is still pending. CI equivalent passed.
+- [x] Rerun local Phase 3C inventory SQL functional/security/rollback checks: 194 assertions, 0 reported failures across nine scripts.
+- [x] Rerun local Phase 3D fulfillment SQL: 51 functional and 20 authorization checks, all passed.
+- [x] Execute local two-session concurrency suites: Phase 3C picking **10/10**, Phase 3C stock controls **10/10**, Phase 3D fulfillment **8/8**, with fixture cleanup (28/28).
+- [ ] Run remaining authenticated local HTTP suites using authorized device-side credentials; the equivalent finance HTTP suite passed in isolated GitHub CI.
+- [x] Audit legacy UI state references and disclose demo figures on affected pages and global search.
+- [ ] Replace the remaining production-facing legacy mock-state dependencies with persisted read/write services.
+- [x] Inspect Vercel environment-variable target metadata without decrypting values; preview lacks the required public publishable key.
+- [x] Restrict existing `SUPABASE_SERVICE_ROLE_KEY` Vercel variable to production only; the privileged key is no longer scoped to preview.
+- [ ] Establish isolated preview database and safe public credentials, then validate Vercel preview and hosted database migration state.
 - [ ] Integrate into `develop`, promote to `staging`, and validate before `main`.
-- [ ] Confirm GitHub CI green on the integrated commit and local/remote SHA equality.
+- [x] GitHub [Verify #50905962799](https://github.com/BeingKinyua/AgroHub/actions/runs/50905962799) and [Finance #50905962770](https://github.com/BeingKinyua/AgroHub/actions/runs/50905962770) passed on commit `fabbf5d`, including fresh migration replay and authenticated HTTP checks.
+- [ ] Confirm final documentation/UI adjustment commit CI and local/remote SHA equality.
 - [ ] Production release smoke tests, disaster recovery, and rollback exercise.
 
 ## Release blockers and constraints
-- Production Vercel preview builds previously failed because `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` was absent. Do not put privileged keys in `NEXT_PUBLIC_` variables.
+- Verified Vercel environment metadata: `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` is configured for **production only**, not preview, explaining preview prerender failures. The `SUPABASE_SERVICE_ROLE_KEY` was previously available in preview; Phase 3F restricted this variable to production only. Review all other preview credentials for isolation before attempting any preview deployment. Never copy production credentials into preview or put privileged keys in `NEXT_PUBLIC_` variables.
 - The hosted database schema could not be verified in the prior audit because of a connection timeout. Do not apply migrations remotely until the backup/recovery state and expected migration history are established.
 - Legacy dashboard modules may still use `useBos()` seeded state. Do not treat them as authoritative business data.
 - Internal commercial invoices are not KRA eTIMS fiscal documents. Supplier payouts still require independent approval controls.
