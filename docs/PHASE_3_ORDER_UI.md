@@ -40,3 +40,19 @@
 
 ## No business behavior changes
 The former Orders page exposed the same `create_order` action from `Phase3DWorkbench`. The new form uses that same action and payload contract. The direct-sourcing component is relocated visually to Fulfillment and retains its existing handlers. Finance, inventory, sourcing, dispatch and delivery rules remain unchanged.
+
+## UI refinement follow-up (23 December 2026)
+- [x] Match the Suppliers table's inner border, column padding, row rhythm and hover affordance.
+- [x] Make order rows clickable and keyboard-activatable for the detail page; retain the independent accordion toggle.
+- [x] Increase accordion padding and remove redundant preview title, secondary detail link, SKU text, and rounded product-table corners.
+- [x] Remove duplicate KPI/bento cards from the individual order page; keep authoritative summary fields together.
+- [x] Set delivery location from the selected customer's persisted `delivery_zone` and `county` through the existing authenticated Supabase browser client and RLS. The field is highlighted and read-only; a missing/inaccessible location blocks submission rather than falling back to Nairobi.
+- [x] Show persisted Confirmed orders in the topbar notification list, linked to `/orders/[orderId]`, with local per-user read markers.
+- [x] Surface confirmed persistent orders in the dashboard Action Center, linked to order details.
+- [x] Refresh the confirmed-orders presentation feed on focus/visibility, on order-created events and while the application is open.
+- [ ] Authenticated visual checks on desktop/mobile and both themes.
+
+### Existing data limitations retained
+- `public.customers` currently stores `delivery_zone` and `county`, not a full street/door address. The highlighted field accurately displays these two persisted fields, not a made-up street address.
+- Topbar and Action Center order items are views derived from the latest-100 fulfillment snapshot. These are not persisted notification rows; read markers are local to each browser/user, and changes appear when the feed refreshes. The separate legacy notification system remains intact.
+- Only `Confirmed` orders appear in the new action/notification feed. Their records remain linked to the persistent order detail view.

@@ -58,6 +58,7 @@ import { PermissionKey } from "@/types/domain/bos";
 import { ROUTE_REQUIRED_PERMISSION } from "@/lib/permissions/rbac";
 import { usesLegacyBusinessData } from "@/lib/features/phase3f/legacy-data-routes";
 import { persistentUnfulfilledBadge } from "@/components/orders/order-presentation";
+import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
 import {
   Avatar,
   Breadcrumbs,
@@ -146,6 +147,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     markNotificationRead,
     markAllNotificationsRead,
   } = useBos();
+  const { confirmedOrders } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
+  const [readConfirmedOrderIds, setReadConfirmedOrderIds] = useState<Set<string>>(new Set());
+  const orderReadKey = "agrohub:confirmed-order-reads:" + (currentUser?.id ?? "anonymous");
+
+  useEffect(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(orderReadKey) ?? "[]") as string[];
+      setReadConfirmedOrderIds(new Set(Array.isArray(ids) ? ids : []));
+    } catch { setReadConfirmedOrderIds(new Set()); }
+  }, [orderReadKey]);
+
+  const setOrderRead = (id: string) => {
+    setReadConfirmedOrderIds((previous) => {
+      const next = new Set(previous);
+      next.add(id);
+      try { localStorage.setItem(orderReadKey, JSON.stringify([...next])); } catch {}
+      return next;
+    });
+  };
+
+  const markAllOrderNotificationsRead = () => {
+    setReadConfirmedOrderIds((previous) => {
+      const next = new Set(previous);
+      confirmedOrders.forEach((order) => next.add(order.id));
+      try { localStorage.setItem(orderReadKey, JSON.stringify([...next])); } catch {}
+      return next;
+    });
+  };
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -489,8 +518,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Filter notifications by RBAC permissions
   const permittedNotifications = useMemo(() => {
-    return notifications.filter((n) => can(n.permissionRequired));
-  }, [notifications, can]);
+    const persisted = confirmedOrders.slice(0, 20).map((order) => ({
+      id: "confirmed-order:" + order.id,
+      severity: "Action Required" as const,
+      title: "Confirmed order · " + order.number,
+      description: order.customerName + " · " + order.status + " · View order details",
+      timestamp: order.date,
+      href: persistentOrderHref(order.id),
+      permissionRequired: "orders.view" as const,
+      read: readConfirmedOrderIds.has(order.id),
+    }));
+    return [...persisted, ...notifications.filter((n) => can(n.permissionRequired))];
+  }, [notifications, can, confirmedOrders, readConfirmedOrderIds]);
 
   const unreadCount = permittedNotifications.filter((n) => !n.read).length;
 
@@ -1247,7 +1286,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       </div>
                       <button
                         type="button"
-                        onClick={markAllNotificationsRead}
+                        onClick={() => {
+                          markAllNotificationsRead();
+                          markAllOrderNotificationsRead();
+                        }}
                         className="ui-button ui-button-ghost ui-button-compact text-[var(--brand-accent)]"
                       >
                         <CheckCheck aria-hidden="true" className="size-4" />
@@ -1286,7 +1328,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             key={n.id}
                             href={n.href}
                             onClick={() => {
-                              markNotificationRead(n.id);
+                              if (n.id.startsWith("confirmed-order:")) {
+                                setOrderRead(n.id.slice("confirmed-order:".length));
+                              } else {
+                                markNotificationRead(n.id);
+                              }
                               setNotificationsOpen(false);
                             }}
                             className={`block rounded-[var(--radius-control)] border p-3 transition-colors hover:bg-[var(--bg-subtle)] ${

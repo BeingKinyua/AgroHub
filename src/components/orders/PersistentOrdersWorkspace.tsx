@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { customerDeliveryLocation } from "@/components/orders/order-presentation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown, ChevronLeft, ChevronRight, Plus, RefreshCw, Search, ArrowLeft } from "lucide-react";
 import { Card, KPI, Modal, PageHeader, StatusBadge, EmptyState } from "@/components/ui/primitives";
@@ -35,15 +38,15 @@ async function readOrders(orderId?: string, signal?: AbortSignal): Promise<Fulfi
 
 function OrderProducts({ lines }: { lines: FulfillmentLine[] }) {
   return (
-    <div className="overflow-x-auto rounded-[var(--radius-card)] border border-[var(--border-subtle)]">
+    <div className="overflow-x-auto border border-[var(--border-subtle)]">
       <table className="ui-table min-w-full text-left">
-        <thead><tr><th>Product</th><th>Quantity</th><th>Unit price</th><th>Line total</th></tr></thead>
+        <thead><tr><th className="px-5 py-3">Product</th><th className="px-5 py-3">Quantity</th><th className="px-5 py-3">Unit price</th><th className="px-5 py-3">Line total</th></tr></thead>
         <tbody>{lines.map((line) => (
           <tr key={line.id}>
-            <td><span className="font-medium">{line.productName}</span><span className="ui-meta ml-2">{line.sku}</span></td>
-            <td>{formatQty(line.orderedQty)} {line.unit}</td>
-            <td>{formatKes(line.unitPriceKes)}</td>
-            <td className="font-medium">{formatKes(line.orderedQty * line.unitPriceKes)}</td>
+            <td className="px-5 py-4"><span className="font-medium">{line.productName}</span></td>
+            <td className="px-5 py-4">{formatQty(line.orderedQty)} {line.unit}</td>
+            <td className="px-5 py-4">{formatKes(line.unitPriceKes)}</td>
+            <td className="px-5 py-4 font-medium">{formatKes(line.orderedQty * line.unitPriceKes)}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -53,6 +56,7 @@ function OrderProducts({ lines }: { lines: FulfillmentLine[] }) {
 
 export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: string }) {
   const reducedMotion = useReducedMotion();
+  const router = useRouter();
   const [snapshot, setSnapshot] = useState<FulfillmentSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -63,7 +67,10 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
   const [createError, setCreateError] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [deliveryDate, setDeliveryDate] = useState(nextBusinessDate);
-  const [deliveryAddress, setDeliveryAddress] = useState("Nairobi, Kenya");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [addressLoading, setAddressLoading] = useState(false);
+  const [addressError, setAddressError] = useState("");
+  const addressRequest = useRef(0);
   const [items, setItems] = useState<OrderLineDraft[]>([{ productId: "", quantity: "", price: "" }]);
   const pending = useRef<{ signature: string; key: string } | null>(null);
   const [search, setSearch] = useState("");
@@ -154,6 +161,35 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot, detailOrderId, currentPage, search, filterStatus, sort, fetchLines]);
 
+  async function selectCustomer(value: string) {
+    const request = ++addressRequest.current;
+    setCustomerId(value);
+    setDeliveryAddress("");
+    setAddressError("");
+    setAddressLoading(false);
+    if (!value) return;
+    setAddressLoading(true);
+    try {
+      // The persisted customer record owns the destination; the order form must
+      // not substitute its own city or reuse an address from another customer.
+      const { data, error } = await createSupabaseBrowserClient()
+        .from("customers")
+        .select("county, delivery_zone")
+        .eq("id", value)
+        .single();
+      if (error) throw error;
+      const destination = customerDeliveryLocation(data);
+      if (!destination) throw new Error("Customer delivery location is incomplete.");
+      if (request === addressRequest.current) setDeliveryAddress(destination);
+    } catch {
+      if (request === addressRequest.current) {
+        setAddressError("The customer's saved delivery location could not be retrieved. Check customer access or complete the customer record.");
+      }
+    } finally {
+      if (request === addressRequest.current) setAddressLoading(false);
+    }
+  }
+
   function updateItem(index: number, patch: Partial<OrderLineDraft>) {
     setItems((previous) => previous.map((entry, i) => i === index ? { ...entry, ...patch } : entry));
   }
@@ -161,7 +197,7 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
 
   async function createOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !snapshot?.capabilities.canCreateOrder) return;
+    if (saving || !snapshot?.capabilities.canCreateOrder || !customerId || !deliveryAddress.trim() || addressLoading || addressError) return;
     const payload = {
       action: "create_order",
       order: {
@@ -192,6 +228,8 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
       setCreateOpen(false);
       setItems([{ productId: "", quantity: "", price: "" }]);
       setCustomerId("");
+      setDeliveryAddress("");
+      setAddressError("");
       setNotice("Order saved successfully. The persisted order list has been refreshed.");
       setPage(1);
       setSearch("");
@@ -247,9 +285,9 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
             <label className="flex items-center gap-2 text-sm"><span className="sr-only">Sort orders</span><select className="ui-field" value={sort} onChange={(event) => { setSort(event.target.value as typeof sort); setPage(1); }}><option value="newest">Newest first</option><option value="delivery_soon">Delivery date: earliest</option><option value="delivery_late">Delivery date: latest</option></select></label>
           </div>
           {filtered.length === 0 ? <EmptyState title="No matching orders" description="Try another search or filter. New orders appear here once saved to the database."/> :
-            <div className="overflow-x-auto"><table className="ui-table min-w-full text-left">
-              <thead><tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Products</th><th scope="col">Price</th><th scope="col">Expected delivery</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-              <tbody>{visible.map((order) => (
+            <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]"><table className="ui-table min-w-full text-left">
+              <thead className="bg-[var(--bg-canvas)]"><tr>{["Order", "Customer", "Products", "Price", "Expected delivery", "Status", ""].map((label, index) => <th key={index} scope="col" className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-[var(--text-secondary)]">{label || <span className="sr-only">Expand products</span>}</th>)}</tr></thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">{visible.map((order) => (
                 <OrderRow key={order.id} order={order} open={expandedId === order.id} toggle={() => selectExpanded(order.id)} lines={lineCache[order.id]} lineCount={numberOfLines(order.id)} lineError={lineErrors[order.id]} reducedMotion={Boolean(reducedMotion)} />
               ))}</tbody>
             </table></div>
@@ -263,26 +301,20 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
       {detailOrderId && snapshot && (
         !selected ? <EmptyState title="Order not found in the current read window" description="This existing read model lists only the latest 100 orders. The selected order may be older or unavailable."/> :
         <>
-          <div className="bento-metrics">
-            <KPI label="Order value" value={formatKes(selected.totalKes)} sublabel="Confirmed value, not invoiced cash"/>
-            <KPI label="Status" value={selected.status} sublabel="Current persisted status"/>
-            <KPI label="Products" value={numberOfLines(selected.id)} sublabel="Order lines"/>
-            <KPI label="Expected delivery" value={dateLabel(selected.requestedDate)} sublabel="Time not specified"/>
-          </div>
           <Card padding="p-4 sm:p-5">
             <h2 className="ui-section-title mb-3">Order summary</h2>
             <dl className="grid gap-4 sm:grid-cols-2">
               {[["Order", selected.number],["Customer", selected.customerName],["Status", selected.status],["Order date", dateLabel(selected.date)],["Expected delivery", dateLabel(selected.requestedDate) + " · time not specified"],["Delivery address", selected.deliveryAddress || "Not provided"],["Payment status", selected.paymentStatus],["Order value", formatKes(selected.totalKes)]].map(([title, value]) => <div key={title}><dt className="ui-meta">{title}</dt><dd className="mt-1 text-sm font-medium">{value}</dd></div>)}
             </dl>
           </Card>
-          <Card padding="p-4 sm:p-5"><h2 className="ui-section-title mb-3">Ordered products</h2>{lineCache[selected.id] ? <OrderProducts lines={lineCache[selected.id]}/> : <p role="status" className="ui-meta">Loading order lines…</p>}</Card>
+          <Card className="!rounded-lg" padding="p-4 sm:p-5"><h2 className="ui-section-title mb-3">Ordered products</h2>{lineCache[selected.id] ? <OrderProducts lines={lineCache[selected.id]}/> : <p role="status" className="ui-meta">Loading order lines…</p>}</Card>
           <Card padding="p-4 sm:p-5">
             <h2 className="ui-section-title mb-3">Order fulfillment progress</h2>
             <p className="ui-meta mb-4">These quantities and records come from the existing persisted order read model.</p>
             <div className="overflow-x-auto">
               <table className="ui-table min-w-full text-left">
                 <thead><tr><th>Product</th><th>Ordered</th><th>Verified accepted</th><th>Warehouse committed</th><th>Direct committed</th><th>Unallocated</th></tr></thead>
-                <tbody>{(lineCache[selected.id] ?? []).map((line) => <tr key={line.id}><td>{line.productName}</td><td>{formatQty(line.orderedQty)} {line.unit}</td><td>{formatQty(line.fulfilledQty)}</td><td>{formatQty(line.warehouseCommittedQty)}</td><td>{formatQty(line.directCommittedQty)}</td><td>{formatQty(line.unallocatedQty)}</td></tr>)}</tbody>
+                <tbody>{(lineCache[selected.id] ?? []).map((line) => <tr key={line.id}><td>{line.productName}</td><td className="px-5 py-4">{formatQty(line.orderedQty)} {line.unit}</td><td>{formatQty(line.fulfilledQty)}</td><td>{formatQty(line.warehouseCommittedQty)}</td><td>{formatQty(line.directCommittedQty)}</td><td>{formatQty(line.unallocatedQty)}</td></tr>)}</tbody>
               </table>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -297,10 +329,14 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
       {!detailOrderId && <Modal open={createOpen} onClose={() => { if (!saving) setCreateOpen(false); }} title="Create Order" subtitle="Confirmed orders enter the existing persistent sourcing and fulfillment workflow." size="xl" allowBackdropClose={!saving} allowEscapeClose={!saving}>
         <form onSubmit={(event) => void createOrder(event)} className="space-y-4">
           {createError && <p role="alert" className="rounded-[var(--radius-card)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">{createError} Retry unchanged values if the outcome is uncertain.</p>}
-          <label className="ui-label block">Customer<select className="ui-field mt-1 w-full" required value={customerId} onChange={(event) => setCustomerId(event.target.value)}><option value="">Choose a customer</option>{snapshot?.customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name}</option>)}</select></label>
+          <label className="ui-label block">Customer<select className="ui-field mt-1 w-full" required value={customerId} onChange={(event) => void selectCustomer(event.target.value)}><option value="">Choose a customer</option>{snapshot?.customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name}</option>)}</select></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="ui-label block">Requested delivery date<input className="ui-field mt-1 w-full" type="date" required value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)}/><span className="ui-meta mt-1 block">The current backend accepts a date only.</span></label>
-            <label className="ui-label block">Delivery address<input className="ui-field mt-1 w-full" required minLength={6} value={deliveryAddress} onChange={(event) => setDeliveryAddress(event.target.value)}/></label>
+            <label className="ui-label block">Customer delivery location
+              <input className="ui-field mt-1 w-full border-[var(--brand-accent)] bg-[var(--bg-subtle)] font-medium" required readOnly aria-readonly="true" value={addressLoading ? "Loading saved customer location…" : deliveryAddress} placeholder="Select a customer to load their location" onFocus={(event) => event.currentTarget.select()} />
+              <span className="ui-meta mt-1 block">Auto-filled from the customer's saved delivery zone and county; editing is disabled.</span>
+              {addressError && <span role="alert" className="mt-1 block text-sm text-[var(--status-danger-fg)]">{addressError}</span>}
+            </label>
           </div>
           <div className="space-y-3"><h3 className="ui-section-title">Products</h3>{items.map((item, index) => (
             <div className="space-y-3 rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-3" key={index}>
@@ -310,7 +346,7 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
             </div>
           ))}</div>
           <button type="button" className="ui-button ui-button-secondary" onClick={() => setItems((old) => [...old, { productId: "", quantity: "", price: "" }])} disabled={items.length >= 100}><Plus size={16}/> Add product</button>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4"><div><span className="ui-meta">Estimated order total</span><p className="text-lg font-semibold">{formatKes(draftTotal)}</p></div><div className="flex items-center gap-2"><button type="button" className="ui-button ui-button-secondary" disabled={saving} onClick={() => setCreateOpen(false)}>Cancel</button><button type="submit" className="ui-button ui-button-primary" disabled={saving || !customerId || !items.length}>{saving ? "Saving…" : "Save confirmed order"}</button></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4"><div><span className="ui-meta">Estimated order total</span><p className="text-lg font-semibold">{formatKes(draftTotal)}</p></div><div className="flex items-center gap-2"><button type="button" className="ui-button ui-button-secondary" disabled={saving} onClick={() => setCreateOpen(false)}>Cancel</button><button type="submit" className="ui-button ui-button-primary" disabled={saving || addressLoading || !!addressError || !deliveryAddress || !customerId || !items.length}>{saving ? "Saving…" : "Save confirmed order"}</button></div></div>
         </form>
       </Modal>}
     </div>
@@ -321,22 +357,37 @@ function OrderRow({ order, open, toggle, lines, lineCount, lineError, reducedMot
   order: FulfillmentOrder; open: boolean; toggle: () => void; lines?: FulfillmentLine[];
   lineCount: string; lineError?: string; reducedMotion: boolean;
 }) {
+  const router = useRouter();
+  const openDetails = () => router.push("/orders/" + encodeURIComponent(order.id));
   return <>
-    <tr>
-      <td className="font-medium">{order.number}</td><td>{order.customerName}</td>
-      <td>{lineCount}</td><td className="font-medium whitespace-nowrap">{formatKes(order.totalKes)}</td>
-      <td><span className="whitespace-nowrap">{dateLabel(order.requestedDate)}</span><span className="ui-meta block">Time not specified</span></td>
-      <td><StatusBadge status={order.status}/></td>
-      <td><div className="flex items-center gap-2">
-        <button type="button" className="ui-button ui-button-ghost ui-button-compact" onClick={toggle} aria-expanded={open} aria-controls={"order-products-" + order.id} aria-label={(open ? "Hide products for " : "Show products for ") + order.number}><ChevronDown size={16} className={"transition-transform duration-200 " + (open ? "rotate-180" : "")}/></button>
-        <Link className="ui-button ui-button-secondary ui-button-compact whitespace-nowrap" href={"/orders/" + encodeURIComponent(order.id)}>View details</Link>
-      </div></td>
+    <tr
+      className="cursor-pointer hover:bg-[var(--bg-canvas)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--brand-accent)]"
+      tabIndex={0}
+      aria-label={"View details for order " + order.number}
+      onClick={openDetails}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          openDetails();
+        }
+      }}
+    >
+      <td className="px-4 py-3 text-xs font-semibold text-[var(--text-primary)]">{order.number}</td>
+      <td className="px-4 py-3 text-xs font-medium">{order.customerName}</td>
+      <td className="px-4 py-3 text-xs">{lineCount}</td>
+      <td className="px-4 py-3 text-xs font-mono font-medium whitespace-nowrap">{formatKes(order.totalKes)}</td>
+      <td className="px-4 py-3 text-xs"><span className="whitespace-nowrap">{dateLabel(order.requestedDate)}</span><span className="ui-meta block">Time not specified</span></td>
+      <td className="px-4 py-3 text-xs"><StatusBadge status={order.status}/></td>
+      <td className="px-4 py-3 text-right">
+        <button type="button" className="ui-button ui-button-ghost ui-button-compact" onClick={(event) => { event.stopPropagation(); toggle(); }} aria-expanded={open} aria-controls={"order-products-" + order.id} aria-label={(open ? "Hide products for " : "Show products for ") + order.number}>
+          <ChevronDown size={16} className={"transition-transform duration-200 " + (open ? "rotate-180" : "")}/>
+        </button>
+      </td>
     </tr>
     <tr><td colSpan={7} className="!p-0">
       <AnimatePresence initial={false}>
         {open && <motion.div id={"order-products-" + order.id} initial={reducedMotion ? false : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reducedMotion ? undefined : { height: 0, opacity: 0 }} transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }} className="overflow-hidden">
-          <div className="space-y-3 bg-[var(--bg-canvas)] p-4">
-            <div className="flex items-center justify-between"><h3 className="ui-section-title">Products in {order.number}</h3><Link href={"/orders/" + encodeURIComponent(order.id)} className="ui-button ui-button-secondary ui-button-compact">View all details</Link></div>
+          <div className="bg-[var(--bg-canvas)] px-5 py-5 sm:px-8 sm:py-6">
             {lineError ? <p role="alert" className="text-sm text-[var(--status-danger-fg)]">{lineError}</p> : lines ? <OrderProducts lines={lines}/> : <p role="status" className="ui-meta">Loading products…</p>}
           </div>
         </motion.div>}

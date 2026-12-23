@@ -37,6 +37,7 @@ import {
   YAxis,
 } from "recharts";
 import { Card, PageHeader } from "@/components/ui/primitives";
+import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
 import { useBos } from "@/lib/services/bos-context";
 import {
   canAccessDeliveryRun,
@@ -98,6 +99,7 @@ export default function DashboardPage() {
     invoices,
     stockBatches,
   } = useBos();
+  const { confirmedOrders } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
   const [brief, setBrief] = useState<{
     headline: string;
     priorities: string[];
@@ -591,7 +593,17 @@ export default function DashboardPage() {
   const actionableQueues = activeQueues.filter(
     (queue) => !["orders", "packing"].includes(queue.id),
   );
-  const dashboardActions: DashboardAction[] = actionableQueues
+  const dashboardActions: DashboardAction[] = [
+    ...confirmedOrders.slice(0, 20).map((order) => ({
+      id: "persisted-order:" + order.id,
+      title: order.number + " · " + order.customerName,
+      detail: "Confirmed · Requested delivery " + order.requestedDate,
+      href: persistentOrderHref(order.id),
+      action: "View order",
+      category: "Confirmed customer orders",
+      urgency: "important" as const,
+    })),
+    ...actionableQueues
     .flatMap((queue) =>
       queue.rows.map((row) => {
         const isCritical =
@@ -626,7 +638,8 @@ export default function DashboardPage() {
           urgency,
         };
       }),
-    )
+    ),
+    ]
     .sort(
       (a, b) =>
         ({ critical: 0, important: 1, routine: 2 })[a.urgency] -
