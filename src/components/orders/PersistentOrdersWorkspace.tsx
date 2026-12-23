@@ -54,7 +54,7 @@ function OrderProducts({ lines }: { lines: FulfillmentLine[] }) {
   );
 }
 
-export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: string }) {
+export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, onCreateClose, onCreated }: { detailOrderId?: string; createOnly?: boolean; onCreateClose?: () => void; onCreated?: () => void }) {
   const reducedMotion = useReducedMotion();
   const router = useRouter();
   const [snapshot, setSnapshot] = useState<FulfillmentSnapshot | null>(null);
@@ -62,7 +62,7 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(createOnly);
   const [saving, setSaving] = useState(false);
   const [createError, setCreateError] = useState("");
   const [customerId, setCustomerId] = useState("");
@@ -226,6 +226,8 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
       }
       pending.current = null;
       setCreateOpen(false);
+      onCreated?.();
+      onCreateClose?.();
       setItems([{ productId: "", quantity: "", price: "" }]);
       setCustomerId("");
       setDeliveryAddress("");
@@ -252,7 +254,8 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
     Object.hasOwn(lineCache, id) ? String(lineCache[id].length) : lineErrors[id] ? "Unavailable" : "Loading…";
 
   return (
-    <div className="space-y-6">
+    <div className={createOnly ? "" : "space-y-6"}>
+      {!createOnly && <>
       <PageHeader
         title={detailOrderId ? selected ? "Order " + selected.number : "Order details" : "Customer orders"}
         description={detailOrderId ? "Persistent customer order and its verified operational records." : "Review persistent customer orders, delivery requirements, and progress."}
@@ -326,7 +329,8 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
           <Card padding="p-4 sm:p-5"><h2 className="ui-section-title mb-2">Related operations</h2><p className="ui-meta mb-4">Sourcing, packing, dispatch and POD verification are managed in their respective workspaces.</p><div className="flex flex-wrap gap-2"><Link href="/procurement" className="ui-button ui-button-secondary">Procurement</Link><Link href="/fulfillment" className="ui-button ui-button-secondary">Fulfillment</Link><Link href="/deliveries" className="ui-button ui-button-secondary">Deliveries</Link><Link href="/invoices" className="ui-button ui-button-secondary">Invoices</Link></div></Card>
         </>
       )}
-      {!detailOrderId && <Modal open={createOpen} onClose={() => { if (!saving) setCreateOpen(false); }} title="Create Order" subtitle="Confirmed orders enter the existing persistent sourcing and fulfillment workflow." size="xl" allowBackdropClose={!saving} allowEscapeClose={!saving}>
+      </>}
+      {!detailOrderId && <Modal open={createOpen} onClose={() => { if (!saving) { setCreateOpen(false); onCreateClose?.(); } }} title="Create Order" subtitle="Confirmed orders enter the existing persistent sourcing and fulfillment workflow." size="xl" allowBackdropClose={!saving} allowEscapeClose={!saving}>
         <form onSubmit={(event) => void createOrder(event)} className="space-y-4">
           {createError && <p role="alert" className="rounded-[var(--radius-card)] border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-sm text-[var(--status-danger-fg)]">{createError} Retry unchanged values if the outcome is uncertain.</p>}
           <label className="ui-label block">Customer<select className="ui-field mt-1 w-full" required value={customerId} onChange={(event) => void selectCustomer(event.target.value)}><option value="">Choose a customer</option>{snapshot?.customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name}</option>)}</select></label>
@@ -346,7 +350,7 @@ export function PersistentOrdersWorkspace({ detailOrderId }: { detailOrderId?: s
             </div>
           ))}</div>
           <button type="button" className="ui-button ui-button-secondary" onClick={() => setItems((old) => [...old, { productId: "", quantity: "", price: "" }])} disabled={items.length >= 100}><Plus size={16}/> Add product</button>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4"><div><span className="ui-meta">Estimated order total</span><p className="text-lg font-semibold">{formatKes(draftTotal)}</p></div><div className="flex items-center gap-2"><button type="button" className="ui-button ui-button-secondary" disabled={saving} onClick={() => setCreateOpen(false)}>Cancel</button><button type="submit" className="ui-button ui-button-primary" disabled={saving || addressLoading || !!addressError || !deliveryAddress || !customerId || !items.length}>{saving ? "Saving…" : "Save confirmed order"}</button></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4"><div><span className="ui-meta">Estimated order total</span><p className="text-lg font-semibold">{formatKes(draftTotal)}</p></div><div className="flex items-center gap-2"><button type="button" className="ui-button ui-button-secondary" disabled={saving} onClick={() => { setCreateOpen(false); onCreateClose?.(); }}>Cancel</button><button type="submit" className="ui-button ui-button-primary" disabled={saving || addressLoading || !!addressError || !deliveryAddress || !customerId || !items.length}>{saving ? "Saving…" : "Save confirmed order"}</button></div></div>
         </form>
       </Modal>}
     </div>

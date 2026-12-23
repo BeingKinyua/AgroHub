@@ -59,6 +59,7 @@ import { ROUTE_REQUIRED_PERMISSION } from "@/lib/permissions/rbac";
 import { usesLegacyBusinessData } from "@/lib/features/phase3f/legacy-data-routes";
 import { persistentUnfulfilledBadge } from "@/components/orders/order-presentation";
 import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
+import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
 import {
   Avatar,
   Breadcrumbs,
@@ -148,6 +149,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     markAllNotificationsRead,
   } = useBos();
   const { confirmedOrders } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
+  const { finance: liveFinance, inventory: liveInventory } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
   const [readConfirmedOrderIds, setReadConfirmedOrderIds] = useState<Set<string>>(new Set());
   const orderReadKey = "agrohub:confirmed-order-reads:" + (currentUser?.id ?? "anonymous");
 
@@ -528,8 +530,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       permissionRequired: "orders.view" as const,
       read: readConfirmedOrderIds.has(order.id),
     }));
-    return [...persisted, ...notifications.filter((n) => can(n.permissionRequired))];
-  }, [notifications, can, confirmedOrders, readConfirmedOrderIds]);
+    const financeAlerts = [
+      ...(liveFinance?.readyHandoffs ?? []).map((handoff) => ({
+        id: "live-finance:" + handoff.handoffId,
+        severity: "Action Required" as const,
+        title: "Invoice ready · " + handoff.orderNumber,
+        description: handoff.customerName + " · Verified goods awaiting invoicing",
+        timestamp: handoff.verifiedAt,
+        href: "/invoices",
+        permissionRequired: "finance.view" as const,
+        read: readConfirmedOrderIds.has("finance:" + handoff.handoffId),
+      })),
+      ...(liveFinance?.invoices ?? []).filter((invoice) => invoice.balanceKes > 0 && invoice.dueDate < new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Nairobi" })).map((invoice) => ({
+        id: "live-receivable:" + invoice.id,
+        severity: "Warning" as const,
+        title: "Overdue invoice · " + invoice.invoiceNumber,
+        description: invoice.customerName + " · KES " + invoice.balanceKes.toLocaleString("en-KE") + " outstanding",
+        timestamp: invoice.dueDate,
+        href: "/finance?tab=receivables",
+        permissionRequired: "finance.view" as const,
+        read: readConfirmedOrderIds.has("receivable:" + invoice.id),
+      })),
+    ];
+    const stockAlerts = (liveInventory?.items ?? []).filter((item) => "id" in item && "expiryDate" in item).slice(0, 20).map((batch) => ({
+      id: "live-stock:" + batch.id,
+      severity: "Warning" as const,
+      title: "Stock expiry risk",
+      description: "Review expiring warehouse stock",
+      timestamp: "",
+      href: "/inventory?tab=batches&risk=expiring",
+      permissionRequired: "inventory.view" as const,
+      read: readConfirmedOrderIds.has("stock:" + batch.id),
+    }));
+    // The previous seeded notification list is not a persistent source; do not mix it with current alerts.
+    return [...persisted, ...financeAlerts, ...stockAlerts];
+  }, [notifications, can, confirmedOrders, liveFinance, liveInventory, readConfirmedOrderIds]);
 
   const unreadCount = permittedNotifications.filter((n) => !n.read).length;
 
@@ -1330,6 +1365,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             onClick={() => {
                               if (n.id.startsWith("confirmed-order:")) {
                                 setOrderRead(n.id.slice("confirmed-order:".length));
+                              } else if (n.id.startsWith("live-finance:")) {
+                                setOrderRead("finance:" + n.id.slice("live-finance:".length));
+                              } else if (n.id.startsWith("live-receivable:")) {
+                                setOrderRead("receivable:" + n.id.slice("live-receivable:".length));
+                              } else if (n.id.startsWith("live-stock:")) {
+                                setOrderRead("stock:" + n.id.slice("live-stock:".length));
                               } else {
                                 markNotificationRead(n.id);
                               }

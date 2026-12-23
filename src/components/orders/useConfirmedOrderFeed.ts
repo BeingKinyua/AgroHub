@@ -8,10 +8,12 @@ import { isConfirmedOrderActivity } from "@/components/orders/order-presentation
  * fulfillment endpoint; it does not create a second order/notification store. */
 export function useConfirmedOrderFeed(enabled: boolean) {
   const [orders, setOrders] = useState<FulfillmentOrder[]>([]);
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
     if (!enabled) {
       setOrders([]);
+      setReady(false);
       return;
     }
     let active = true;
@@ -28,13 +30,15 @@ export function useConfirmedOrderFeed(enabled: boolean) {
         const result = await response.json() as FulfillmentSnapshot;
         if (!result.ok || !Array.isArray(result.orders)) throw new Error("Invalid order snapshot");
         if (active && !request.signal.aborted) {
-          setOrders(result.orders.filter((order) => isConfirmedOrderActivity(order.status)));
+          setOrders(result.orders);
+          setReady(true);
           setError(false);
         }
       } catch {
         if (active && !request.signal.aborted) {
           setOrders([]);
           setError(true);
+          setReady(true);
         }
       }
     }
@@ -53,7 +57,7 @@ export function useConfirmedOrderFeed(enabled: boolean) {
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, [enabled]);
-  return { confirmedOrders: orders, ordersUnavailable: error };
+  return { confirmedOrders: orders.filter((order) => isConfirmedOrderActivity(order.status)), allOrders: orders, ordersUnavailable: error, ordersReady: ready, isLimited: orders.length >= 100 };
 }
 
 export const persistentOrderHref = (id: string) => "/orders/" + encodeURIComponent(id);
