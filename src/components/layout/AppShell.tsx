@@ -57,6 +57,9 @@ import { canAccessDeliveryRun } from "@/lib/services/delivery-workflow";
 import { PermissionKey } from "@/types/domain/bos";
 import { ROUTE_REQUIRED_PERMISSION } from "@/lib/permissions/rbac";
 import { usesLegacyBusinessData } from "@/lib/features/phase3f/legacy-data-routes";
+import { persistentUnfulfilledBadge } from "@/components/orders/order-presentation";
+import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
+import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
 import {
   Avatar,
   Breadcrumbs,
@@ -145,6 +148,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     markNotificationRead,
     markAllNotificationsRead,
   } = useBos();
+  const { confirmedOrders } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
+  const { finance: liveFinance, inventory: liveInventory } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
+  const [readConfirmedOrderIds, setReadConfirmedOrderIds] = useState<Set<string>>(new Set());
+  const orderReadKey = "agrohub:confirmed-order-reads:" + (currentUser?.id ?? "anonymous");
+
+  useEffect(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(orderReadKey) ?? "[]") as string[];
+      setReadConfirmedOrderIds(new Set(Array.isArray(ids) ? ids : []));
+    } catch { setReadConfirmedOrderIds(new Set()); }
+  }, [orderReadKey]);
+
+  const setOrderRead = (id: string) => {
+    setReadConfirmedOrderIds((previous) => {
+      const next = new Set(previous);
+      next.add(id);
+      try { localStorage.setItem(orderReadKey, JSON.stringify([...next])); } catch {}
+      return next;
+    });
+  };
+
+  const markAllOrderNotificationsRead = () => {
+    setReadConfirmedOrderIds((previous) => {
+      const next = new Set(previous);
+      confirmedOrders.forEach((order) => next.add(order.id));
+      try { localStorage.setItem(orderReadKey, JSON.stringify([...next])); } catch {}
+      return next;
+    });
+  };
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -282,6 +314,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ).length;
 
   const unverifiedDocsCount = documents.filter((d) => !d.verified).length;
+  const [persistedUnfulfilledCount, setPersistedUnfulfilledCount] = useState<number | null>(null);
+  const mayViewPersistentOrders = isInitialized && Boolean(currentUser) && can("orders.view");
+
+  useEffect(() => {
+    if (!mayViewPersistentOrders) {
+      setPersistedUnfulfilledCount(null);
+      return;
+    }
+    let active = true;
+    const refreshPersistentCount = async () => {
+      try {
+        const response = await fetch("/api/bos/fulfillment", { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) throw new Error("Persistent orders unavailable");
+        const result = await response.json() as { ok?: boolean; orders?: Array<{ status: string }> };
+        if (!result.ok || !Array.isArray(result.orders)) throw new Error("Incomplete order snapshot");
+        if (active) {
+          // The existing endpoint returns at most 100 orders. Do not present a partial total as exact.
+          setPersistedUnfulfilledCount(persistentUnfulfilledBadge(result.orders));
+        }
+      } catch {
+        if (active) setPersistedUnfulfilledCount(null);
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void refreshPersistentCount(); };
+    void refreshPersistentCount();
+    window.addEventListener("focus", refreshPersistentCount);
+    window.addEventListener("agrohub:orders-updated", refreshPersistentCount);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshPersistentCount);
+      window.removeEventListener("agrohub:orders-updated", refreshPersistentCount);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [mayViewPersistentOrders, currentUser?.id]);
 
   const navGroups: NavGroup[] = useMemo(
     () => [
@@ -304,12 +371,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             href: "/orders",
             permission: "orders.view",
             icon: ShoppingBag,
-            badgeCount: orders.filter(
-              (o) =>
-                !["Draft", "Delivered", "Closed", "Cancelled"].includes(
-                  o.status,
-                ),
-            ).length,
+            badgeCount: persistedUnfulfilledCount ?? undefined,
           },
           {
             label: "Customers",
@@ -437,7 +499,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ],
       },
     ],
-    [orders, pendingApprovalsCount, unverifiedDocsCount],
+    [persistedUnfulfilledCount, pendingApprovalsCount, unverifiedDocsCount],
   );
 
   // Filter nav groups by RBAC permissions
@@ -458,8 +520,51 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Filter notifications by RBAC permissions
   const permittedNotifications = useMemo(() => {
-    return notifications.filter((n) => can(n.permissionRequired));
-  }, [notifications, can]);
+    const persisted = confirmedOrders.slice(0, 20).map((order) => ({
+      id: "confirmed-order:" + order.id,
+      severity: "Action Required" as const,
+      title: "Confirmed order · " + order.number,
+      description: order.customerName + " · " + order.status + " · View order details",
+      timestamp: order.date,
+      href: persistentOrderHref(order.id),
+      permissionRequired: "orders.view" as const,
+      read: readConfirmedOrderIds.has(order.id),
+    }));
+    const financeAlerts = [
+      ...(liveFinance?.readyHandoffs ?? []).map((handoff) => ({
+        id: "live-finance:" + handoff.handoffId,
+        severity: "Action Required" as const,
+        title: "Invoice ready · " + handoff.orderNumber,
+        description: handoff.customerName + " · Verified goods awaiting invoicing",
+        timestamp: handoff.verifiedAt,
+        href: "/invoices",
+        permissionRequired: "finance.view" as const,
+        read: readConfirmedOrderIds.has("finance:" + handoff.handoffId),
+      })),
+      ...(liveFinance?.invoices ?? []).filter((invoice) => invoice.balanceKes > 0 && invoice.dueDate < new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Nairobi" })).map((invoice) => ({
+        id: "live-receivable:" + invoice.id,
+        severity: "Warning" as const,
+        title: "Overdue invoice · " + invoice.invoiceNumber,
+        description: invoice.customerName + " · KES " + invoice.balanceKes.toLocaleString("en-KE") + " outstanding",
+        timestamp: invoice.dueDate,
+        href: "/finance?tab=receivables",
+        permissionRequired: "finance.view" as const,
+        read: readConfirmedOrderIds.has("receivable:" + invoice.id),
+      })),
+    ];
+    const stockAlerts = (liveInventory?.items ?? []).filter((item) => "id" in item && "expiryDate" in item).slice(0, 20).map((batch) => ({
+      id: "live-stock:" + batch.id,
+      severity: "Warning" as const,
+      title: "Stock expiry risk",
+      description: "Review expiring warehouse stock",
+      timestamp: "",
+      href: "/inventory?tab=batches&risk=expiring",
+      permissionRequired: "inventory.view" as const,
+      read: readConfirmedOrderIds.has("stock:" + batch.id),
+    }));
+    // The previous seeded notification list is not a persistent source; do not mix it with current alerts.
+    return [...persisted, ...financeAlerts, ...stockAlerts];
+  }, [notifications, can, confirmedOrders, liveFinance, liveInventory, readConfirmedOrderIds]);
 
   const unreadCount = permittedNotifications.filter((n) => !n.read).length;
 
@@ -880,7 +985,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                       {!sidebarCollapsed &&
                         item.badgeCount !== undefined &&
-                        item.badgeCount > 0 && (
+                        (item.href === "/orders" || item.badgeCount > 0) && (
                           <span className="font-mono-tabular text-xs px-1.5 py-0.5 rounded-full bg-[var(--nav-surface)] text-[var(--nav-text)] border border-[var(--nav-border)]">
                             {item.badgeCount}
                           </span>
@@ -902,7 +1007,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <div key={item.href} className="flex justify-center">
                         <Tooltip
                           label={
-                            item.badgeCount
+                            item.badgeCount !== undefined && (item.href === "/orders" || item.badgeCount > 0)
                               ? `${item.label} (${item.badgeCount})`
                               : item.label
                           }
@@ -1078,7 +1183,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             <span>{item.label}</span>
                           </div>
                           {item.badgeCount !== undefined &&
-                            item.badgeCount > 0 && (
+                            (item.href === "/orders" || item.badgeCount > 0) && (
                               <span className="font-mono-tabular text-xs px-1.5 py-0.5 rounded bg-[var(--nav-surface)] text-[var(--nav-text)]">
                                 {item.badgeCount}
                               </span>
@@ -1216,7 +1321,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       </div>
                       <button
                         type="button"
-                        onClick={markAllNotificationsRead}
+                        onClick={() => {
+                          markAllNotificationsRead();
+                          markAllOrderNotificationsRead();
+                        }}
                         className="ui-button ui-button-ghost ui-button-compact text-[var(--brand-accent)]"
                       >
                         <CheckCheck aria-hidden="true" className="size-4" />
@@ -1255,7 +1363,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             key={n.id}
                             href={n.href}
                             onClick={() => {
-                              markNotificationRead(n.id);
+                              if (n.id.startsWith("confirmed-order:")) {
+                                setOrderRead(n.id.slice("confirmed-order:".length));
+                              } else if (n.id.startsWith("live-finance:")) {
+                                setOrderRead("finance:" + n.id.slice("live-finance:".length));
+                              } else if (n.id.startsWith("live-receivable:")) {
+                                setOrderRead("receivable:" + n.id.slice("live-receivable:".length));
+                              } else if (n.id.startsWith("live-stock:")) {
+                                setOrderRead("stock:" + n.id.slice("live-stock:".length));
+                              } else {
+                                markNotificationRead(n.id);
+                              }
                               setNotificationsOpen(false);
                             }}
                             className={`block rounded-[var(--radius-control)] border p-3 transition-colors hover:bg-[var(--bg-subtle)] ${

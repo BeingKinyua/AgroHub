@@ -37,6 +37,10 @@ import {
   YAxis,
 } from "recharts";
 import { Card, PageHeader } from "@/components/ui/primitives";
+import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
+import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
+import { PersistentOrdersWorkspace } from "@/components/orders/PersistentOrdersWorkspace";
+import type { InventoryBatch } from "@/lib/features/inventory-module/contract";
 import { useBos } from "@/lib/services/bos-context";
 import {
   canAccessDeliveryRun,
@@ -98,6 +102,10 @@ export default function DashboardPage() {
     invoices,
     stockBatches,
   } = useBos();
+  const { confirmedOrders, allOrders: liveOrders, ordersUnavailable, ordersReady, isLimited: orderLimit } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
+  const { finance, inventory, financeError, inventoryError, updatedAt } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
+  const [createOrderOpen, setCreateOrderOpen] = useState(false);
+  const [orderCreated, setOrderCreated] = useState(false);
   const [brief, setBrief] = useState<{
     headline: string;
     priorities: string[];
@@ -180,6 +188,10 @@ export default function DashboardPage() {
     (po) => po.expectedDate,
   );
   const monthKey = today.slice(0, 7);
+  const liveMonthOrders = liveOrders.filter((order) => order.date.startsWith(monthKey));
+  const liveOpenOrders = liveOrders.filter((order) => !["Draft", "Delivered", "Closed", "Cancelled"].includes(order.status));
+  const liveInvoicedMtd = finance?.invoices.filter((invoice) => invoice.issueDate.startsWith(monthKey)).reduce((sum, invoice) => sum + invoice.totalKes, 0);
+  const liveExpiringBatches = (inventory?.items ?? []) as InventoryBatch[];
   const monthOrders = can("orders.view")
     ? orders.filter((order) => order.orderDate.startsWith(monthKey))
     : [];
@@ -591,47 +603,63 @@ export default function DashboardPage() {
   const actionableQueues = activeQueues.filter(
     (queue) => !["orders", "packing"].includes(queue.id),
   );
-  const dashboardActions: DashboardAction[] = actionableQueues
-    .flatMap((queue) =>
-      queue.rows.map((row) => {
-        const isCritical =
-          queue.id === "exceptions" ||
-          (queue.id === "receivables" &&
-            Number(
-              row.detail.match(/KES\s([\d,]+)/)?.[1]?.replaceAll(",", "") ?? 0,
-            ) >= 100000) ||
-          (queue.id === "payables" && row.detail.includes("Overdue since")) ||
-          (queue.id === "stock" && row.detail.includes("Expired"));
-        const urgency: DashboardAction["urgency"] = isCritical
-          ? "critical"
-          : [
-                "sourcing",
-                "collections",
-                "dispatch",
-                "on-route",
-                "approvals",
-                "payables",
-                "receivables",
-                "stock",
-              ].includes(queue.id)
-            ? "important"
-            : "routine";
-        return {
-          id: `${queue.id}:${row.id}`,
-          title: row.title,
-          detail: row.detail,
-          href: row.href ?? queue.href,
-          action: queue.action,
-          category: queue.title,
-          urgency,
-        };
-      }),
-    )
-    .sort(
-      (a, b) =>
-        ({ critical: 0, important: 1, routine: 2 })[a.urgency] -
-        { critical: 0, important: 1, routine: 2 }[b.urgency],
-    );
+  // Action Center displays only current, authenticated persistent records.
+  // Legacy demonstration queues remain available elsewhere but are not mixed into live actions.
+  const dashboardActions: DashboardAction[] = [
+    ...confirmedOrders.map((order) => ({
+      id: "persisted-order:" + order.id,
+      title: order.number + " · " + order.customerName,
+      detail: "Confirmed · Requested delivery " + order.requestedDate,
+      href: persistentOrderHref(order.id),
+      action: "View order",
+      category: "Orders awaiting fulfillment",
+      urgency: "important" as const,
+    })),
+    ...(finance?.readyHandoffs ?? []).map((handoff) => ({
+      id: "invoice-ready:" + handoff.handoffId,
+      title: handoff.orderNumber + " · " + handoff.customerName,
+      detail: "Verified goods ready for invoicing · " + formatKes(handoff.amountKes),
+      href: "/invoices",
+      action: "Review invoicing",
+      category: "Billing handoffs",
+      urgency: "important" as const,
+    })),
+    ...(finance?.invoices ?? []).filter((invoice) => invoice.balanceKes > 0 && invoice.dueDate < today).map((invoice) => ({
+      id: "invoice-overdue:" + invoice.id,
+      title: invoice.invoiceNumber + " · " + invoice.customerName,
+      detail: formatKes(invoice.balanceKes) + " overdue since " + invoice.dueDate,
+      href: "/finance?tab=receivables",
+      action: "Review receivable",
+      category: "Overdue receivables",
+      urgency: "critical" as const,
+    })),
+    ...(finance?.supplierPayables ?? []).filter((payable) => payable.balanceKes > 0 && payable.dueDate <= comingWeek).map((payable) => ({
+      id: "supplier-due:" + payable.id,
+      title: payable.payableNumber + " · " + payable.supplierName,
+      detail: formatKes(payable.balanceKes) + " · Due " + payable.dueDate,
+      href: "/finance?tab=payables",
+      action: "Review payable",
+      category: "Supplier payments due",
+      urgency: payable.dueDate < today ? "critical" as const : "important" as const,
+    })),
+    ...liveExpiringBatches.map((batch) => ({
+      id: "stock-expiry:" + batch.id,
+      title: batch.productName + " · " + batch.batchNumber,
+      detail: "Expires " + (batch.expiryDate ?? "unspecified") + " · " + batch.warehouseName,
+      href: "/inventory?tab=batches&risk=expiring",
+      action: "Review stock",
+      category: "Expiry risk",
+      urgency: "important" as const,
+    })),
+  ].sort((a, b) =>
+    ({ critical: 0, important: 1, routine: 2 })[a.urgency] -
+    ({ critical: 0, important: 1, routine: 2 })[b.urgency]
+  );
+  const persistedRecentMonths = recentMonths.map((row) => ({
+    ...row,
+    invoiced: finance ? finance.invoices.filter((invoice) => invoice.issueDate.startsWith(row.key)).reduce((sum, invoice) => sum + invoice.totalKes, 0) : 0,
+    profit: null as number | null,
+  }));
   const openActionCount = dashboardActions.length;
   const actionUrgencyCounts = {
     critical: dashboardActions.filter((action) => action.urgency === "critical")
@@ -684,17 +712,22 @@ export default function DashboardPage() {
         description={`${new Intl.DateTimeFormat("en-KE", { dateStyle: "full", timeZone: "Africa/Nairobi" }).format(new Date())}`}
         actions={
           can("orders.create") && (
-            <Link
-              href="/orders?action=new"
+            <button
+              type="button"
+              onClick={() => setCreateOrderOpen(true)}
               className="ui-button ui-button-primary"
             >
               <Plus className="size-4" aria-hidden="true" />
               New order
-            </Link>
+            </button>
           )
         }
       />
 
+      {createOrderOpen && <PersistentOrdersWorkspace createOnly onCreateClose={() => setCreateOrderOpen(false)} onCreated={() => setOrderCreated(true)} />}
+      {orderCreated && <p role="status" className="rounded-[var(--radius-card)] border border-[var(--status-success-border)] bg-[var(--status-success-bg)] p-3 text-sm text-[var(--status-success-fg)]">Customer order saved. The persistent order and action feeds are refreshing.</p>}
+      {(ordersUnavailable || financeError || inventoryError) && <p role="status" className="ui-meta">Some live business data could not be refreshed. Unavailable metrics are not replaced with demonstration data.</p>}
+      <p className="ui-meta" role="status">Operational data refreshes on focus and approximately every minute. {updatedAt ? "Last financial/inventory refresh: " + new Date(updatedAt).toLocaleTimeString("en-KE", { timeZone: "Africa/Nairobi" }) : "Connecting to persistent records…"}{orderLimit ? " · Orders are limited to the latest 100 records." : ""}</p>
       <section aria-labelledby="business-overview" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2"></div>
         <div className="grid grid-cols-2 auto-rows-fr gap-3 sm:gap-4 xl:grid-cols-12">
@@ -710,7 +743,7 @@ export default function DashboardPage() {
                     Invoiced revenue · MTD
                   </p>
                   <p className="ui-metric mt-2 text-3xl sm:text-4xl">
-                    {formatKes(invoicedThisMonth)}
+                    {liveInvoicedMtd === undefined ? "Unavailable" : formatKes(liveInvoicedMtd)}
                   </p>
                   <p className="ui-meta mt-1">
                     Issued customer invoices, not cash collected
@@ -724,20 +757,13 @@ export default function DashboardPage() {
                 <div>
                   <p className="ui-meta">Orders this month</p>
                   <p className="mt-1 text-xl font-semibold tabular-nums">
-                    {monthOrders.length}
+                    {ordersReady && !ordersUnavailable ? (orderLimit ? "≥" : "") + String(liveMonthOrders.length) : "Unavailable"}
                   </p>
                 </div>
                 <div>
                   <p className="ui-meta">Average order value</p>
                   <p className="mt-1 text-xl font-semibold tabular-nums">
-                    {monthOrders.length
-                      ? formatKes(
-                          monthOrders.reduce(
-                            (sum, order) => sum + order.totalKes,
-                            0,
-                          ) / monthOrders.length,
-                        )
-                      : "—"}
+                    {ordersReady && !ordersUnavailable ? (liveMonthOrders.length ? formatKes(liveMonthOrders.reduce((sum, order) => sum + order.totalKes, 0) / liveMonthOrders.length) : "—") : "Unavailable"}
                   </p>
                 </div>
               </div>
@@ -758,14 +784,10 @@ export default function DashboardPage() {
               </div>
               <div>
                 <p className="ui-metric mt-2 text-2xl">
-                  {grossProfitKes === null
-                    ? "Unavailable"
-                    : formatKes(grossProfitKes)}
+                  {"Unavailable"}
                 </p>
                 <p className="ui-meta mt-1">
-                  {grossProfitKes === null
-                    ? "Invoice line costs are incomplete"
-                    : `${grossMarginPct?.toFixed(1)}% gross margin`}
+                  {"Persisted finance snapshot does not expose invoice cost basis"}
                 </p>
               </div>
             </Card>
@@ -785,10 +807,10 @@ export default function DashboardPage() {
               </div>
               <div>
                 <p className="ui-metric mt-2 text-2xl">
-                  {formatKes(totalReceivableKes)}
+                  {finance ? formatKes(finance.summary.totalReceivablesKes) : "Unavailable"}
                 </p>
                 <p className="ui-meta mt-1">
-                  {formatKes(overdueReceivableKes)} overdue
+                  {finance ? formatKes(finance.summary.overdueReceivablesKes) : "Unavailable"} overdue
                 </p>
               </div>
             </Card>
@@ -808,15 +830,10 @@ export default function DashboardPage() {
               </div>
               <div>
                 <p className="ui-metric mt-2 text-2xl">
-                  {formatKes(totalPayablesKes)}
+                  {finance ? formatKes(finance.summary.supplierPayablesKes) : "Unavailable"}
                 </p>
                 <p className="ui-meta mt-1">
-                  {formatKes(
-                    duePayables.reduce(
-                      (sum, payable) => sum + payable.balanceKes,
-                      0,
-                    ),
-                  )}{" "}
+                  {finance ? formatKes(finance.summary.supplierDueWithin7DaysKes) : "Unavailable"}{" "}
                   due within 7 days
                 </p>
               </div>
@@ -836,9 +853,9 @@ export default function DashboardPage() {
                 />
               </div>
               <div>
-                <p className="ui-metric mt-2 text-2xl">{monthOrders.length}</p>
+                <p className="ui-metric mt-2 text-2xl">{ordersReady && !ordersUnavailable ? (orderLimit ? "≥" : "") + String(liveMonthOrders.length) : "Unavailable"}</p>
                 <p className="ui-meta mt-1">
-                  {activeOrders.length} currently in progress
+                  {ordersReady && !ordersUnavailable ? (orderLimit ? "At least " : "") + liveOpenOrders.length : "Unavailable"} currently in progress
                 </p>
               </div>
             </Card>
@@ -938,7 +955,7 @@ export default function DashboardPage() {
                 className="size-5 shrink-0 text-[var(--brand-accent)]"
                 aria-hidden="true"
               />
-              Your work queues are clear.
+              {financeError || inventoryError || ordersUnavailable ? "Unable to confirm all current actions. Retry by refreshing this page." : !updatedAt || (!ordersReady && can("orders.view")) ? "Loading persistent action queues…" : "No current actions in the available persistent feeds."}
             </div>
           )}
           {dashboardActions.length > 5 && (
@@ -964,9 +981,9 @@ export default function DashboardPage() {
           >
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="ui-section-title">Revenue and gross profit</h3>
+                <h3 className="ui-section-title">Invoiced revenue</h3>
                 <p className="ui-meta mt-1">
-                  Invoiced sales · last six months · KES
+                  Persisted invoiced sales · last six months · KES
                 </p>
               </div>
               <span className="grid size-9 place-items-center rounded-full bg-[var(--bg-subtle)] text-[var(--brand-accent)]">
@@ -981,7 +998,7 @@ export default function DashboardPage() {
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart
                   accessibilityLayer
-                  data={recentMonths}
+                  data={persistedRecentMonths}
                   margin={{ top: 8, right: 8, bottom: 0, left: -12 }}
                 >
                   <CartesianGrid
@@ -1042,8 +1059,7 @@ export default function DashboardPage() {
               </ResponsiveContainer>
             </div>
             <p className="ui-meta mt-2">
-              Gross profit appears only for months where every invoice has
-              item-level purchase costs.
+              Invoice cost-basis detail is not available in the current finance snapshot; gross profit is not estimated.
             </p>
           </Card>
         )}

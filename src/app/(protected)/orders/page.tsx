@@ -1,5 +1,5 @@
-import { Phase3DWorkbench } from "@/components/fulfillment/Phase3DWorkbench";
+import { PersistentOrdersWorkspace } from "@/components/orders/PersistentOrdersWorkspace";
 
-export default function Page(){
- return <Phase3DWorkbench section="orders" />;
+export default function Page() {
+  return <PersistentOrdersWorkspace />;
 }

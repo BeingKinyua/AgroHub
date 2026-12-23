@@ -674,7 +674,7 @@ export function Phase3DWorkbench({ section }: { section: Section }) {
         </div>
       )}
 
-      {section === "orders" && snapshot && selectedOrderId && (
+      {section === "fulfillment" && snapshot && selectedOrderId && (
         <section className={panel}>
           <DirectSourcingPanel
             orderId={selectedOrderId}
