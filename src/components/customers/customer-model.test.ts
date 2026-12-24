@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {cycleHealth,insightsFromOperational,type CustomerRecord,type OperationalCustomerMetric} from "./customer-model";
+import {customerException,customerExceptionCounts,nextExpectedDate} from "./customer-status";
 const base:CustomerRecord={
  id:"INST-1",name:"School",segment:"School",is_institutional:true,contact_person:"Buyer",email:"a@example.com",
  phone:"+254700000000",county:"Kiambu",delivery_zone:"Ruiru",payment_terms:"Net 30",credit_limit_kes:0,
@@ -29,3 +30,19 @@ assert.equal(cycleHealth("Daily","2026-12-20","2026-12-24"),"Off-cycle");
 assert.equal(cycleHealth("Ad-hoc","2026-12-01","2026-12-24"),"Ad-hoc");
 assert.equal(cycleHealth("Weekly",null,"2026-12-24"),"No history");
 console.log("Phase 3 Customer operational insights: 14 checks passed.");
+
+const fixtures=[
+ {...base,id:"CUS-209",status:"Active",contract_status:"Renewal Pending"},
+ {...base,id:"CUS-206",status:"Inactive",contract_status:"Expired"},
+ {...base,id:"CUS-210",status:"Suspended",contract_status:"Suspended - Overdue"},
+ {...base,id:"CUS-208",status:"Pending",contract_status:"Under Review"},
+ {...base,id:"CUS-201",status:"Active",contract_status:"Active Contract"},
+];
+const exceptionCounts=customerExceptionCounts(fixtures);
+assert.equal(exceptionCounts["Renewal Pending"],1);
+assert.equal(exceptionCounts["Expired"],1);
+assert.equal(exceptionCounts["Suspended"],1);
+assert.equal(exceptionCounts["Under Review"],1);
+assert.equal(customerException(fixtures[4]),null);
+assert.equal(nextExpectedDate("2026-12-18","Weekly"),"2026-12-25");
+console.log("Phase 3 Customer exception strip: 6 checks passed.");

@@ -63,3 +63,14 @@ Scope: persistent customer records, operational analytics, tender agreements, pr
 - [ ] GitHub CI Verify including fresh migration replay
 - [ ] GitHub Finance regression (including concurrent fulfillment)
 - [ ] Local and remote branch SHA parity
+
+## Customer directory UX refinement (2026-12-24)
+- [x] Bold operational exceptions strip showing counts derived from the same lifecycle/contract status classifier used by clickable table filters. Local seed: 11 accounts; 1 renewal pending, 1 expired, 1 suspended, 1 under review.
+- [x] Six-column, single-line directory; human ID demoted under customer name; segment shown without retail redundancy; compact contact and phone copy.
+- [x] Three-second clipboard success notification, contextual row chevron, no table route navigation on row click, existing filters and scroll preserved.
+- [x] Quick segment/exception pills, delivery zone, ordering, and hide-zero-history toggle (disabled when historical read model unavailable).
+- [x] Drawer: customer ID and UUID copy when ID contains a UUID; lifecycle/flag edit via account form; contract and tender action; fill-rate provenance; next cadence-estimated delivery; direct contact copy/call; activity notes; collapsed finance details.
+- [x] Customer create/edit form reorganized into Identity & Type, Primary Contact, Fulfillment & Cadence; existing zone selection or add-new; helper text; sticky submit footer.
+- [x] Six customer exception and date calculation assertions added.
+- [ ] Legacy CUS-### records do not include a separate UUID; UI does not invent raw UUIDs.
+- [ ] Authenticated responsive visual acceptance remains pending.
