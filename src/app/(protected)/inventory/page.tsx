@@ -8,6 +8,7 @@ import {
   Card, EmptyState, FeedbackBanner, KPI, PageHeader, StatusBadge,
 } from "@/components/ui/primitives";
 import { ModuleChart } from "@/components/ui/ModuleChart";
+import {ModuleDocumentsShell} from "@/components/documents/ModuleDocumentsShell";
 import {
   inventoryQueryString, inventoryTabs, getInventoryRiskLabel,
   type InventoryBatch, type InventoryMovement, type InventoryProduct,
@@ -419,5 +420,5 @@ function InventoryContent() {
 export default function InventoryPage() {
   return <Suspense fallback={<div className="p-8 text-sm text-[var(--text-secondary)]">
     Loading Inventory…
-  </div>}><InventoryContent /></Suspense>;
+  </div>}><ModuleDocumentsShell module="inventory"><InventoryContent /></ModuleDocumentsShell></Suspense>;
 }

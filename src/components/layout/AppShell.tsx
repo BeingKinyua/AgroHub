@@ -22,7 +22,6 @@ import {
   CheckCircle2,
   CheckSquare,
   FileSpreadsheet,
-  FileText,
   FolderKanban,
   Handshake,
   Info,
@@ -144,7 +143,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     drivers,
     procurementOrders,
     approvals,
-    documents,
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
@@ -319,7 +317,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     (a) => a.status === "Pending",
   ).length;
 
-  const unverifiedDocsCount = documents.filter((d) => !d.verified).length;
   const [persistedUnfulfilledCount, setPersistedUnfulfilledCount] = useState<number | null>(null);
   const mayViewPersistentOrders = isInitialized && Boolean(currentUser) && can("orders.view");
 
@@ -472,13 +469,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             icon: CheckSquare,
             badgeCount: pendingApprovalsCount,
           },
-          {
-            label: "Documents",
-            href: "/documents",
-            permission: "documents.view",
-            icon: FileText,
-            badgeCount: unverifiedDocsCount,
-          },
         ],
       },
       {
@@ -505,7 +495,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ],
       },
     ],
-    [persistedUnfulfilledCount, pendingApprovalsCount, unverifiedDocsCount],
+    [persistedUnfulfilledCount, pendingApprovalsCount],
   );
 
   // Filter nav groups by RBAC permissions
@@ -726,24 +716,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         );
     }
 
-    if (can("documents.view") && !isDriver) {
-      documents
-        .filter(
-          (doc) =>
-            doc.docNumber.toLowerCase().includes(q) ||
-            doc.title.toLowerCase().includes(q) ||
-            doc.linkedEntity.toLowerCase().includes(q),
-        )
-        .forEach((doc) =>
-          results.push({
-            category: "Document",
-            title: `${doc.docNumber} · ${doc.title}`,
-            subtitle: `${doc.category} · Linked: ${doc.linkedEntity}`,
-            href: "/documents",
-          }),
-        );
-    }
-
     return results.slice(0, 10);
   }, [
     searchQuery,
@@ -757,7 +729,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     drivers,
     currentUser,
     procurementOrders,
-    documents,
   ]);
 
   // Route-level permission & active breadcrumbs
@@ -1652,7 +1623,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>Runs</span>
           </Link>
         )}
-        {can("inventory.view") ? (
+        {can("inventory.view") && (
           <Link
             href="/inventory"
             aria-current={pathname === "/inventory" ? "page" : undefined}
@@ -1664,19 +1635,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <Warehouse aria-hidden="true" className="mb-0.5 size-4" />
             <span>Inventory</span>
-          </Link>
-        ) : (
-          <Link
-            href="/documents"
-            aria-current={pathname === "/documents" ? "page" : undefined}
-            className={`flex min-h-11 flex-col items-center justify-center rounded-[var(--radius-control)] px-1 py-1 text-xs ${
-              pathname === "/documents"
-                ? "text-[var(--nav-active)] font-medium"
-                : ""
-            }`}
-          >
-            <FileText aria-hidden="true" className="mb-0.5 size-4" />
-            <span>Docs</span>
           </Link>
         )}
         <Link

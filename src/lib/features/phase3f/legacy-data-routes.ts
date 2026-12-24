@@ -11,7 +11,6 @@ export const LEGACY_DATA_ROUTES = [
   '/fleet',
   '/reports',
   '/approvals',
-  '/documents',
   '/administration',
 ] as const;
 

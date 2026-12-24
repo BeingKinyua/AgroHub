@@ -8,6 +8,7 @@ on:
       - feature/phase-3-ui
       - feature/phase-3-orderui
       - feature/phase-3-customer
+      - feature/phase-3-documents
       - develop
       - staging
   pull_request:
@@ -18,6 +19,7 @@ on:
       - feature/phase-3-ui
       - feature/phase-3-orderui
       - feature/phase-3-customer
+      - feature/phase-3-documents
       - develop
       - staging
 

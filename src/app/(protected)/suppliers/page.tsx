@@ -36,6 +36,7 @@ import {
   SupplierRecord,
 } from '@/types/domain/bos';
 import { SupplierForm } from './SupplierForm';
+import {ModuleDocumentsShell} from "@/components/documents/ModuleDocumentsShell";
 import { ModuleChart } from '@/components/ui/ModuleChart';
 
 const statusOptions = ['All', 'Active', 'Under Review', 'Suspended', 'Archived'] as const;
@@ -69,7 +70,7 @@ function SupplierQuoteHistory({ offering }: { offering: SupplierProductItem }) {
 export default function SuppliersPage() {
   return (
     <Suspense fallback={<p className="text-sm text-[var(--text-secondary)]" role="status">Loading suppliers…</p>}>
-      <SupplierWorkspace />
+      <ModuleDocumentsShell module="suppliers"><SupplierWorkspace /></ModuleDocumentsShell>
     </Suspense>
   );
 }

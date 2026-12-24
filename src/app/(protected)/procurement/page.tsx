@@ -9,6 +9,7 @@ import { isSupplierEligibleForPurchasing } from '@/lib/services/business-rules';
 import { getOrderSourcingLines, getPurchaseReceiptBalance } from '@/lib/services/procurement-rules';
 import { ClosePurchaseForm, formatKes, NewPurchaseForm, purchaseButton, PurchaseReceiptForm, purchaseSecondaryButton } from './PurchaseForms';
 import { ModuleChart } from '@/components/ui/ModuleChart';
+import {ModuleDocumentsShell} from "@/components/documents/ModuleDocumentsShell";
 
 const receivingStages = ['PO Issued', 'Receiving (GRN)', 'Quality Check', 'Partially Received'];
 type PurchaseFilter = 'all' | 'direct' | 'stock' | 'approval' | 'receiving';
@@ -249,6 +250,6 @@ function ProcurementContent() {
 
 export default function ProcurementPage() {
   return <Suspense fallback={<p className="p-8 text-center text-sm text-[var(--text-secondary)]">Loading procurement…</p>}>
-    <ProcurementContent />
+    <ModuleDocumentsShell module="procurement"><ProcurementContent /></ModuleDocumentsShell>
   </Suspense>;
 }
