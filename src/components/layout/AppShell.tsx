@@ -60,6 +60,7 @@ import { usesLegacyBusinessData } from "@/lib/features/phase3f/legacy-data-route
 import { persistentUnfulfilledBadge } from "@/components/orders/order-presentation";
 import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
 import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
+import {useCustomerAlerts,customerLink} from "@/components/customers/useCustomerAlerts";
 import {
   Avatar,
   Breadcrumbs,
@@ -149,6 +150,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     markAllNotificationsRead,
   } = useBos();
   const { confirmedOrders } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
+  const {customerAlerts}=useCustomerAlerts(Boolean(currentUser)&&can("customers.view")&&can("orders.view"));
   const { finance: liveFinance, inventory: liveInventory } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
   const [readConfirmedOrderIds, setReadConfirmedOrderIds] = useState<Set<string>>(new Set());
   const orderReadKey = "agrohub:confirmed-order-reads:" + (currentUser?.id ?? "anonymous");
@@ -173,6 +175,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setReadConfirmedOrderIds((previous) => {
       const next = new Set(previous);
       confirmedOrders.forEach((order) => next.add(order.id));
+      liveFinance?.readyHandoffs.forEach(h=>next.add("finance:"+h.handoffId));
+      liveFinance?.invoices.forEach(invoice=>next.add("receivable:"+invoice.id));
+      liveInventory?.items.filter(item=>"id" in item && "expiryDate" in item).forEach(batch=>next.add("stock:"+batch.id));
+      customerAlerts.forEach(alert=>next.add("customer:"+alert.id));
       try { localStorage.setItem(orderReadKey, JSON.stringify([...next])); } catch {}
       return next;
     });
@@ -562,9 +568,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       permissionRequired: "inventory.view" as const,
       read: readConfirmedOrderIds.has("stock:" + batch.id),
     }));
+    const customerNotifications=customerAlerts.map(alert=>({
+      id:"live-customer:"+alert.id,severity:alert.urgency==="critical"?"Warning" as const:"Action Required" as const,
+      title:alert.title,description:alert.detail,timestamp:"",href:customerLink(alert.customerId),
+      permissionRequired:"customers.view" as const,read:readConfirmedOrderIds.has("customer:"+alert.id),
+    }));
     // The previous seeded notification list is not a persistent source; do not mix it with current alerts.
-    return [...persisted, ...financeAlerts, ...stockAlerts];
-  }, [notifications, can, confirmedOrders, liveFinance, liveInventory, readConfirmedOrderIds]);
+    return [...persisted, ...financeAlerts, ...stockAlerts, ...customerNotifications];
+  }, [notifications, can, confirmedOrders, liveFinance, liveInventory, customerAlerts, readConfirmedOrderIds]);
 
   const unreadCount = permittedNotifications.filter((n) => !n.read).length;
 
@@ -1371,6 +1382,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 setOrderRead("receivable:" + n.id.slice("live-receivable:".length));
                               } else if (n.id.startsWith("live-stock:")) {
                                 setOrderRead("stock:" + n.id.slice("live-stock:".length));
+                              } else if(n.id.startsWith("live-customer:")) {
+                                setOrderRead("customer:" + n.id.slice("live-customer:".length));
                               } else {
                                 markNotificationRead(n.id);
                               }

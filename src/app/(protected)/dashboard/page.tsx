@@ -39,6 +39,7 @@ import {
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
 import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
+import {useCustomerAlerts,customerLink} from "@/components/customers/useCustomerAlerts";
 import { PersistentOrdersWorkspace } from "@/components/orders/PersistentOrdersWorkspace";
 import type { InventoryBatch } from "@/lib/features/inventory-module/contract";
 import { useBos } from "@/lib/services/bos-context";
@@ -104,6 +105,7 @@ export default function DashboardPage() {
   } = useBos();
   const { confirmedOrders, allOrders: liveOrders, ordersUnavailable, ordersReady, isLimited: orderLimit } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
   const { finance, inventory, financeError, inventoryError, updatedAt } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
+  const {customerAlerts}=useCustomerAlerts(Boolean(currentUser)&&can("customers.view")&&can("orders.view"));
   const [createOrderOpen, setCreateOrderOpen] = useState(false);
   const [orderCreated, setOrderCreated] = useState(false);
   const [brief, setBrief] = useState<{
@@ -606,6 +608,7 @@ export default function DashboardPage() {
   // Action Center displays only current, authenticated persistent records.
   // Legacy demonstration queues remain available elsewhere but are not mixed into live actions.
   const dashboardActions: DashboardAction[] = [
+    ...customerAlerts.map(alert=>({id:"customer-alert:"+alert.id,title:alert.title,detail:alert.detail,href:customerLink(alert.customerId),action:"Review customer",category:alert.category,urgency:alert.urgency})),
     ...confirmedOrders.map((order) => ({
       id: "persisted-order:" + order.id,
       title: order.number + " · " + order.customerName,

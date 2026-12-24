@@ -70,10 +70,14 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [addressLoading, setAddressLoading] = useState(false);
   const [addressError, setAddressError] = useState("");
+  const [approvedPrices, setApprovedPrices] = useState<Record<string,number>>({});
+  const [pricingLoading, setPricingLoading] = useState(false);
+  const [pricingError, setPricingError] = useState("");
   const addressRequest = useRef(0);
   const [items, setItems] = useState<OrderLineDraft[]>([{ productId: "", quantity: "", price: "" }]);
   const pending = useRef<{ signature: string; key: string } | null>(null);
   const [search, setSearch] = useState("");
+  useEffect(() => { if (!detailOrderId && !createOnly) { const customer = new URLSearchParams(window.location.search).get("customer"); if (customer) setSearch(customer); } }, [detailOrderId, createOnly]);
   const [filterStatus, setFilterStatus] = useState("All");
   const [sort, setSort] = useState<"newest" | "delivery_soon" | "delivery_late">("newest");
   const [page, setPage] = useState(1);
@@ -81,6 +85,44 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
   const [lineCache, setLineCache] = useState<Record<string, FulfillmentLine[]>>({});
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const inFlight = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!customerId) { setApprovedPrices({}); setPricingError(""); return; }
+    let active = true;
+    const fetchPricing = async () => {
+      setPricingLoading(true); setPricingError("");
+      const db = createSupabaseBrowserClient();
+      const {data: agreements,error:agreementError} = await db.from("customer_agreements")
+        .select("id,version,tender_reference").eq("customer_id",customerId).in("status",["Active","Superseded"])
+        .lte("effective_from",deliveryDate).gte("effective_to",deliveryDate);
+      if (!active) return;
+      if (agreementError) { setPricingError("Unable to verify approved customer prices.");setPricingLoading(false);return; }
+      if (!agreements?.length) { setApprovedPrices({});setPricingLoading(false);return; }
+      const {data: priceLines,error:priceError}=await db.from("customer_agreement_lines")
+        .select("agreement_id,product_id,agreed_price_kes").in("agreement_id",agreements.map(a=>a.id));
+      if (!active) return;
+      if (priceError){setPricingError("Unable to read approved tender prices.");setPricingLoading(false);return;}
+      const pricing:Record<string,number>={};
+      const refs:Record<string,string>={};
+      const byId=new Map(agreements.map(a=>[a.id,a]));
+      const ordered=[...(priceLines??[])].sort((a,b)=>(byId.get(b.agreement_id)?.version??0)-(byId.get(a.agreement_id)?.version??0));
+      for (const line of ordered) {
+        const ref=byId.get(line.agreement_id)?.tender_reference??"";
+        if(refs[line.product_id]!==undefined && refs[line.product_id]!==ref){
+          setPricingError("Conflicting tender references cover this product and date.");
+          setPricingLoading(false);return;
+        }
+        refs[line.product_id]=ref;
+        if(pricing[line.product_id]===undefined)pricing[line.product_id]=Number(line.agreed_price_kes);
+      }
+      setApprovedPrices(pricing);
+      setItems(previous=>previous.map(item=>item.productId&&pricing[item.productId]!==undefined?
+        {...item,price:String(pricing[item.productId])}:item));
+      setPricingLoading(false);
+    };
+    void fetchPricing();
+    return()=>{active=false};
+  },[customerId,deliveryDate]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -197,7 +239,7 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
 
   async function createOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !snapshot?.capabilities.canCreateOrder || !customerId || !deliveryAddress.trim() || addressLoading || addressError) return;
+    if (saving || !snapshot?.capabilities.canCreateOrder || !customerId || !deliveryAddress.trim() || addressLoading || addressError || pricingLoading || pricingError) return;
     const payload = {
       action: "create_order",
       order: {
@@ -342,15 +384,15 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
               {addressError && <span role="alert" className="mt-1 block text-sm text-[var(--status-danger-fg)]">{addressError}</span>}
             </label>
           </div>
-          <div className="space-y-3"><h3 className="ui-section-title">Products</h3>{items.map((item, index) => (
+          <div className="space-y-3"><h3 className="ui-section-title">Products</h3>{pricingLoading&&<p className="ui-meta">Checking approved tender pricing…</p>}{pricingError&&<p role="alert" className="ui-meta">{pricingError}</p>}{items.map((item, index) => (
             <div className="space-y-3 rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-3" key={index}>
-              <label className="ui-label block">Product<select className="ui-field mt-1 w-full" required value={item.productId} onChange={(event) => { const id = event.target.value; updateItem(index, { productId: id, price: String(snapshot?.products.find((product) => product.id === id)?.priceKes ?? "") }); }}><option value="">Choose product</option>{snapshot?.products.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.unit}</option>)}</select></label>
-              <div className="grid gap-3 sm:grid-cols-2"><label className="ui-label block">Quantity<input className="ui-field mt-1 w-full" type="number" step=".001" min=".001" required value={item.quantity} onChange={(event) => updateItem(index, { quantity: event.target.value })}/></label><label className="ui-label block">Unit price (KES)<input className="ui-field mt-1 w-full" type="number" step=".01" min=".01" required value={item.price} onChange={(event) => updateItem(index, { price: event.target.value })}/></label></div>
-              <div className="flex items-center justify-between gap-2"><span className="ui-meta">Line total: {formatKes((Number(item.quantity) || 0) * (Number(item.price) || 0))}</span>{items.length > 1 && <button type="button" className="ui-button ui-button-secondary ui-button-compact" onClick={() => setItems((old) => old.filter((_, i) => i !== index))}>Remove</button>}</div>
+              <label className="ui-label block">Product<select className="ui-field mt-1 w-full" required value={item.productId} onChange={(event) => { const id = event.target.value; updateItem(index, { productId: id, price: String(approvedPrices[id] ?? snapshot?.products.find((product) => product.id === id)?.priceKes ?? "") }); }}><option value="">Choose product</option>{snapshot?.products.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.unit}</option>)}</select></label>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="ui-label block">Quantity<input className="ui-field mt-1 w-full" type="number" step=".001" min=".001" required value={item.quantity} onChange={(event) => updateItem(index, { quantity: event.target.value })}/></label><label className="ui-label block">Unit price (KES)<input className="ui-field mt-1 w-full" type="number" step=".01" min=".01" required readOnly={approvedPrices[item.productId]!==undefined} value={item.price} onChange={(event) => updateItem(index, { price: event.target.value })}/></label></div>
+              <div className="flex items-center justify-between gap-2"><span className="ui-meta">{approvedPrices[item.productId]!==undefined?"Approved tender rate · ":""}Line total: {formatKes((Number(item.quantity) || 0) * (Number(item.price) || 0))}</span>{items.length > 1 && <button type="button" className="ui-button ui-button-secondary ui-button-compact" onClick={() => setItems((old) => old.filter((_, i) => i !== index))}>Remove</button>}</div>
             </div>
           ))}</div>
           <button type="button" className="ui-button ui-button-secondary" onClick={() => setItems((old) => [...old, { productId: "", quantity: "", price: "" }])} disabled={items.length >= 100}><Plus size={16}/> Add product</button>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4"><div><span className="ui-meta">Estimated order total</span><p className="text-lg font-semibold">{formatKes(draftTotal)}</p></div><div className="flex items-center gap-2"><button type="button" className="ui-button ui-button-secondary" disabled={saving} onClick={() => { setCreateOpen(false); onCreateClose?.(); }}>Cancel</button><button type="submit" className="ui-button ui-button-primary" disabled={saving || addressLoading || !!addressError || !deliveryAddress || !customerId || !items.length}>{saving ? "Saving…" : "Save confirmed order"}</button></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4"><div><span className="ui-meta">Estimated order total</span><p className="text-lg font-semibold">{formatKes(draftTotal)}</p></div><div className="flex items-center gap-2"><button type="button" className="ui-button ui-button-secondary" disabled={saving} onClick={() => { setCreateOpen(false); onCreateClose?.(); }}>Cancel</button><button type="submit" className="ui-button ui-button-primary" disabled={saving || addressLoading || !!addressError || pricingLoading || !!pricingError || !deliveryAddress || !customerId || !items.length}>{saving ? "Saving…" : "Save confirmed order"}</button></div></div>
         </form>
       </Modal>}
     </div>

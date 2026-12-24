@@ -12,6 +12,7 @@ on:
       - feature/phase-3f-integration
       - feature/phase-3-ui
       - feature/phase-3-orderui
+      - feature/phase-3-customer
   pull_request:
     branches:
       - develop
@@ -23,6 +24,7 @@ on:
       - feature/phase-3f-integration
       - feature/phase-3-ui
       - feature/phase-3-orderui
+      - feature/phase-3-customer
 
 permissions:
   contents: read

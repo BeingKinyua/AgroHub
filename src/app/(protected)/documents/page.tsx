@@ -24,6 +24,7 @@ import {
   StatusBadge,
 } from '@/components/ui/primitives';
 import { DocumentRecord } from '@/types/domain/bos';
+import { ApprovedTenderDocuments } from '@/components/customers/ApprovedTenderDocuments';
 
 const CATEGORIES: ('All' | DocumentRecord['category'])[] = [
   'All',
@@ -110,6 +111,8 @@ export default function DocumentsPage() {
           )
         }
       />
+
+      <ApprovedTenderDocuments canView={can("customers.view")} />
 
       <FeedbackBanner
         message={feedback?.msg || null}
