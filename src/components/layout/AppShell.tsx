@@ -60,6 +60,7 @@ import { persistentUnfulfilledBadge } from "@/components/orders/order-presentati
 import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
 import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
 import {useCustomerAlerts,customerLink} from "@/components/customers/useCustomerAlerts";
+import {useQuoteApprovals} from "@/components/customers/useQuoteApprovals";
 import {
   Avatar,
   Breadcrumbs,
@@ -149,6 +150,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useBos();
   const { confirmedOrders } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
   const {customerAlerts}=useCustomerAlerts(Boolean(currentUser)&&can("customers.view")&&can("orders.view"));
+  const pendingQuotes=useQuoteApprovals(Boolean(currentUser)&&can("customers.view"));
   const { finance: liveFinance, inventory: liveInventory } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
   const [readConfirmedOrderIds, setReadConfirmedOrderIds] = useState<Set<string>>(new Set());
   const orderReadKey = "agrohub:confirmed-order-reads:" + (currentUser?.id ?? "anonymous");
@@ -177,6 +179,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       liveFinance?.invoices.forEach(invoice=>next.add("receivable:"+invoice.id));
       liveInventory?.items.filter(item=>"id" in item && "expiryDate" in item).forEach(batch=>next.add("stock:"+batch.id));
       customerAlerts.forEach(alert=>next.add("customer:"+alert.id));
+      pendingQuotes.forEach(q=>next.add("quote:"+q.id));
       try { localStorage.setItem(orderReadKey, JSON.stringify([...next])); } catch {}
       return next;
     });
@@ -563,9 +566,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       title:alert.title,description:alert.detail,timestamp:"",href:customerLink(alert.customerId),
       permissionRequired:"customers.view" as const,read:readConfirmedOrderIds.has("customer:"+alert.id),
     }));
-    // The previous seeded notification list is not a persistent source; do not mix it with current alerts.
-    return [...persisted, ...financeAlerts, ...stockAlerts, ...customerNotifications];
-  }, [notifications, can, confirmedOrders, liveFinance, liveInventory, customerAlerts, readConfirmedOrderIds]);
+    const quoteNotifications=pendingQuotes.map(q=>({
+      id:"quote:"+q.id,severity:"Action Required" as const,
+      title:"Quote approval · "+q.quote_number,
+      description:(q.description||"Customer quotation")+" · "+(q.status==="Draft"?"Draft awaiting review":"Pending independent approval"),
+      timestamp:q.created_at,href:"/customers?tab=quotes&quoteId="+encodeURIComponent(q.id),
+      permissionRequired:"customers.view" as const,
+      read:readConfirmedOrderIds.has("quote:"+q.id),
+    }));
+    // All notifications derive from persistent records; resolved quotes leave this list.
+    return [...quoteNotifications, ...persisted, ...financeAlerts, ...stockAlerts, ...customerNotifications];
+  }, [notifications, can, confirmedOrders, liveFinance, liveInventory, customerAlerts, pendingQuotes, readConfirmedOrderIds]);
 
   const unreadCount = permittedNotifications.filter((n) => !n.read).length;
 
@@ -1355,6 +1366,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 setOrderRead("stock:" + n.id.slice("live-stock:".length));
                               } else if(n.id.startsWith("live-customer:")) {
                                 setOrderRead("customer:" + n.id.slice("live-customer:".length));
+                              } else if(n.id.startsWith("quote:")) {
+                                setOrderRead(n.id);
                               } else {
                                 markNotificationRead(n.id);
                               }

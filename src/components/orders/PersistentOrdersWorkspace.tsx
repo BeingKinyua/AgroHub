@@ -71,6 +71,7 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
   const [addressLoading, setAddressLoading] = useState(false);
   const [addressError, setAddressError] = useState("");
   const [approvedPrices, setApprovedPrices] = useState<Record<string,number>>({});
+  const [priceSources, setPriceSources] = useState<Record<string,string>>({});
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingError, setPricingError] = useState("");
   const addressRequest = useRef(0);
@@ -87,42 +88,41 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
   const inFlight = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!customerId) { setApprovedPrices({}); setPricingError(""); return; }
-    let active = true;
-    const fetchPricing = async () => {
-      setPricingLoading(true); setPricingError("");
-      const db = createSupabaseBrowserClient();
-      const {data: agreements,error:agreementError} = await db.from("customer_agreements")
-        .select("id,version,tender_reference").eq("customer_id",customerId).in("status",["Active","Superseded"])
-        .lte("effective_from",deliveryDate).gte("effective_to",deliveryDate);
-      if (!active) return;
-      if (agreementError) { setPricingError("Unable to verify approved customer prices.");setPricingLoading(false);return; }
-      if (!agreements?.length) { setApprovedPrices({});setPricingLoading(false);return; }
-      const {data: priceLines,error:priceError}=await db.from("customer_agreement_lines")
-        .select("agreement_id,product_id,agreed_price_kes").in("agreement_id",agreements.map(a=>a.id));
-      if (!active) return;
-      if (priceError){setPricingError("Unable to read approved tender prices.");setPricingLoading(false);return;}
-      const pricing:Record<string,number>={};
-      const refs:Record<string,string>={};
-      const byId=new Map(agreements.map(a=>[a.id,a]));
-      const ordered=[...(priceLines??[])].sort((a,b)=>(byId.get(b.agreement_id)?.version??0)-(byId.get(a.agreement_id)?.version??0));
-      for (const line of ordered) {
-        const ref=byId.get(line.agreement_id)?.tender_reference??"";
-        if(refs[line.product_id]!==undefined && refs[line.product_id]!==ref){
-          setPricingError("Conflicting tender references cover this product and date.");
-          setPricingLoading(false);return;
-        }
-        refs[line.product_id]=ref;
-        if(pricing[line.product_id]===undefined)pricing[line.product_id]=Number(line.agreed_price_kes);
+    if (!customerId) { setApprovedPrices({}); setPriceSources({}); setPricingError(""); return; }
+    let active=true;
+    const fetchPricing=async()=>{
+      setPricingLoading(true);setPricingError("");setApprovedPrices({});setPriceSources({});
+      const db=createSupabaseBrowserClient();
+      const {data:customer,error:customerError}=await db.from("customers").select("is_institutional").eq("id",customerId).single();
+      if(!active)return;
+      if(customerError||!customer){setPricingError("Unable to verify selected customer pricing.");setPricingLoading(false);return;}
+      if(!customer.is_institutional){
+        setItems(previous=>previous.map(item=>item.productId?{...item,price:String(snapshot?.products.find(p=>p.id===item.productId)?.priceKes??"")}:item));
+        setPricingLoading(false);return;
       }
-      setApprovedPrices(pricing);
-      setItems(previous=>previous.map(item=>item.productId&&pricing[item.productId]!==undefined?
-        {...item,price:String(pricing[item.productId])}:item));
+      const {data,error}=await db.rpc("get_customer_order_prices",{
+        p_customer_id:customerId,p_delivery_date:deliveryDate
+      });
+      if(!active)return;
+      if(error){setPricingError("Unable to verify accepted quote and institutional prices: "+error.message);setPricingLoading(false);return;}
+      const effective:Record<string,number>={},locked:Record<string,number>={},sources:Record<string,string>={};
+      for(const row of data??[]){
+        const price=Number(row.unit_price_kes);
+        if(!Number.isFinite(price)||price<=0)continue;
+        effective[row.product_id]=price;
+        const source=String(row.price_source);
+        sources[row.product_id]=source+(row.price_reference?" · "+row.price_reference:"");
+        if(source==="Approved quote"||source==="Approved agreement"||source==="Institutional catalog")locked[row.product_id]=price;
+      }
+      setApprovedPrices(locked);setPriceSources(sources);
+      setItems(previous=>previous.map(item=>item.productId?{
+        ...item,price:String(effective[item.productId]??snapshot?.products.find(p=>p.id===item.productId)?.priceKes??"")
+      }:item));
       setPricingLoading(false);
     };
     void fetchPricing();
-    return()=>{active=false};
-  },[customerId,deliveryDate]);
+    return()=>{active=false;};
+  },[customerId,deliveryDate,snapshot?.products]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -384,11 +384,11 @@ export function PersistentOrdersWorkspace({ detailOrderId, createOnly = false, o
               {addressError && <span role="alert" className="mt-1 block text-sm text-[var(--status-danger-fg)]">{addressError}</span>}
             </label>
           </div>
-          <div className="space-y-3"><h3 className="ui-section-title">Products</h3>{pricingLoading&&<p className="ui-meta">Checking approved tender pricing…</p>}{pricingError&&<p role="alert" className="ui-meta">{pricingError}</p>}{items.map((item, index) => (
+          <div className="space-y-3"><h3 className="ui-section-title">Products</h3>{pricingLoading&&<p className="ui-meta">Checking accepted quotations and customer prices…</p>}{pricingError&&<p role="alert" className="ui-meta">{pricingError}</p>}{items.map((item, index) => (
             <div className="space-y-3 rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-3" key={index}>
               <label className="ui-label block">Product<select className="ui-field mt-1 w-full" required value={item.productId} onChange={(event) => { const id = event.target.value; updateItem(index, { productId: id, price: String(approvedPrices[id] ?? snapshot?.products.find((product) => product.id === id)?.priceKes ?? "") }); }}><option value="">Choose product</option>{snapshot?.products.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.unit}</option>)}</select></label>
-              <div className="grid gap-3 sm:grid-cols-2"><label className="ui-label block">Quantity<input className="ui-field mt-1 w-full" type="number" step=".001" min=".001" required value={item.quantity} onChange={(event) => updateItem(index, { quantity: event.target.value })}/></label><label className="ui-label block">Unit price (KES)<input className="ui-field mt-1 w-full" type="number" step=".01" min=".01" required readOnly={approvedPrices[item.productId]!==undefined} value={item.price} onChange={(event) => updateItem(index, { price: event.target.value })}/></label></div>
-              <div className="flex items-center justify-between gap-2"><span className="ui-meta">{approvedPrices[item.productId]!==undefined?"Approved tender rate · ":""}Line total: {formatKes((Number(item.quantity) || 0) * (Number(item.price) || 0))}</span>{items.length > 1 && <button type="button" className="ui-button ui-button-secondary ui-button-compact" onClick={() => setItems((old) => old.filter((_, i) => i !== index))}>Remove</button>}</div>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="ui-label block">Quantity<input className="ui-field mt-1 w-full" type="number" step=".001" min=".001" required value={item.quantity} onChange={(event) => updateItem(index, { quantity: event.target.value })}/></label><label className="ui-label block">Unit price (KES)<input className="ui-field mt-1 w-full" type="number" step=".01" min=".01" required readOnly={approvedPrices[item.productId]!==undefined} value={item.price} onChange={(event) => {if(approvedPrices[item.productId]===undefined)updateItem(index, { price: event.target.value });}}/></label></div>
+              <div className="flex items-center justify-between gap-2"><span className="ui-meta">{priceSources[item.productId]?priceSources[item.productId]+" · ":""}Line total: {formatKes((Number(item.quantity) || 0) * (Number(item.price) || 0))}</span>{items.length > 1 && <button type="button" className="ui-button ui-button-secondary ui-button-compact" onClick={() => setItems((old) => old.filter((_, i) => i !== index))}>Remove</button>}</div>
             </div>
           ))}</div>
           <button type="button" className="ui-button ui-button-secondary" onClick={() => setItems((old) => [...old, { productId: "", quantity: "", price: "" }])} disabled={items.length >= 100}><Plus size={16}/> Add product</button>
