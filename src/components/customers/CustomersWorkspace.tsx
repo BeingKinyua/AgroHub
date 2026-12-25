@@ -33,8 +33,16 @@ import {
   EmptyState,
 } from "@/components/ui/primitives";
 import { CustomerTenderPanel } from "./CustomerTenderPanel";
+import { CustomerQuotesPanel } from "./CustomerQuotesPanel";
+import {QuoteDocumentCard} from "./QuoteDocumentCard";
 import { CustomerAccountForm } from "./CustomerAccountForm";
-import {customerException, customerExceptionCounts, customerExceptionFilters, customerLifecycle, nextExpectedDate} from "./customer-status";
+import {
+  customerException,
+  customerExceptionCounts,
+  customerExceptionFilters,
+  customerLifecycle,
+  nextExpectedDate,
+} from "./customer-status";
 import {
   type CustomerRecord,
   type CustomerAgreement,
@@ -77,7 +85,7 @@ export default function CustomersWorkspace() {
     [],
   );
   const [operationalReady, setOperationalReady] = useState(false);
-  const [tab, setTab] = useState<"customers" | "stats">("customers");
+  const [tab, setTab] = useState<"customers" | "stats" | "quotes">(params.get("tab")==="quotes"?"quotes":"customers");
   const [selectedId, setSelectedId] = useState<string | null>(
     params.get("customerId"),
   );
@@ -85,9 +93,9 @@ export default function CustomersWorkspace() {
     [zone, setZone] = useState("All"),
     [sort, setSort] = useState<SortKey>("name");
   const [search, setSearch] = useState(params.get("q") ?? "");
-  const [hideZeroHistory,setHideZeroHistory]=useState(false);
-  const [copyAlert,setCopyAlert]=useState("");
-  const [addZone,setAddZone]=useState(false);
+  const [hideZeroHistory, setHideZeroHistory] = useState(false);
+  const [copyAlert, setCopyAlert] = useState("");
+  const [addZone, setAddZone] = useState(false);
   const [period, setPeriod] = useState<30 | 90>(30);
   const [createOpen, setCreateOpen] = useState(false),
     [editOpen, setEditOpen] = useState(false);
@@ -97,17 +105,31 @@ export default function CustomersWorkspace() {
     [touchChannel, setTouchChannel] = useState("Call"),
     [touchNote, setTouchNote] = useState("");
   const [tenderOpen, setTenderOpen] = useState(false);
-  useEffect(()=>{if(!copyAlert)return;const timeout=window.setTimeout(()=>setCopyAlert(""),3000);return()=>window.clearTimeout(timeout)},[copyAlert]);
-  const copyField=async(value:string,label:string)=>{try{await navigator.clipboard.writeText(value);setCopyAlert(label+" copied successfully");}catch{setError("Clipboard access unavailable.")}};
+  const [approvedQuotes,setApprovedQuotes]=useState<{id:string;customer_id:string;quote_number:string;version:number;status:string;pdf_storage_path:string|null}[]>([]);
+  const [createQuoteCustomerId,setCreateQuoteCustomerId]=useState<string|undefined>();
+  const [createQuoteToken,setCreateQuoteToken]=useState(0);
+  useEffect(() => {
+    if (!copyAlert) return;
+    const timeout = window.setTimeout(() => setCopyAlert(""), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [copyAlert]);
+  const copyField = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyAlert(label + " copied successfully");
+    } catch {
+      setError("Clipboard access unavailable.");
+    }
+  };
 
   const load = useCallback(async () => {
     if (!canView) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // Refresh customer records without unmounting an open quote drawer.
     setError("");
-    const [c, a, l, t, p] = await Promise.all([
+    const [c, a, l, t, p, q] = await Promise.all([
       supabase.from("customers").select("*").order("name"),
       supabase
         .from("customer_agreements")
@@ -124,6 +146,7 @@ export default function CustomersWorkspace() {
         .select("id,name,sku,unit")
         .eq("status", "Active")
         .order("name"),
+      supabase.from("customer_quotes").select("id,customer_id,quote_number,version,status,pdf_storage_path").in("status",["Approved","Sent"]).order("approved_at",{ascending:false}).limit(350),
     ]);
     if (c.error) {
       setError(c.error.message);
@@ -140,6 +163,7 @@ export default function CustomersWorkspace() {
     setLines((l.data ?? []) as CustomerAgreementLine[]);
     setTouchpoints((t.data ?? []) as CustomerTouchpoint[]);
     setProducts((p.data ?? []) as CatalogProduct[]);
+    if(q.data&&!q.error)setApprovedQuotes(q.data as typeof approvedQuotes);
     setLoading(false);
   }, [canView]);
   useEffect(() => {
@@ -148,8 +172,11 @@ export default function CustomersWorkspace() {
   useEffect(() => {
     const onRefresh = () => setRefreshKey((v) => v + 1);
     window.addEventListener("agrohub:orders-updated", onRefresh);
-    return () =>
+    window.addEventListener("agrohub:quotes-updated", onRefresh);
+    return () => {
       window.removeEventListener("agrohub:orders-updated", onRefresh);
+      window.removeEventListener("agrohub:quotes-updated", onRefresh);
+    };
   }, []);
   useEffect(() => {
     if (!selectedId) return;
@@ -224,8 +251,17 @@ export default function CustomersWorkspace() {
       86400000;
     return days <= 45;
   };
-  const exceptions=useMemo(()=>customerExceptionCounts(customers.filter(c=>c.status!=="Archived")),[customers]);
-  const openException=(name:string)=>{setFilter(name);setSearch("");setZone("All");setHideZeroHistory(false)};
+  const exceptions = useMemo(
+    () =>
+      customerExceptionCounts(customers.filter((c) => c.status !== "Archived")),
+    [customers],
+  );
+  const openException = (name: string) => {
+    setFilter(name);
+    setSearch("");
+    setZone("All");
+    setHideZeroHistory(false);
+  };
   const zoneOptions = [
     ...new Set(customers.map((c) => c.delivery_zone).filter(Boolean)),
   ].sort();
@@ -245,8 +281,17 @@ export default function CustomersWorkspace() {
       )
         return false;
       if (zone !== "All" && c.delivery_zone !== zone) return false;
-      if(hideZeroHistory && operationalReady && !insights.byId.get(c.id)?.lastOrderDate)return false;
-      if(customerExceptionFilters.some(f=>f===filter) && customerException(c)!==filter)return false;
+      if (
+        hideZeroHistory &&
+        operationalReady &&
+        !insights.byId.get(c.id)?.lastOrderDate
+      )
+        return false;
+      if (
+        customerExceptionFilters.some((f) => f === filter) &&
+        customerException(c) !== filter
+      )
+        return false;
       if (
         (filter === "Institutional" && !c.is_institutional) ||
         (filter === "Retail" && c.is_institutional)
@@ -385,13 +430,11 @@ export default function CustomersWorkspace() {
     e.preventDefault();
     if (!selected || !canEdit || busy) return;
     setBusy(true);
-    const { error: err } = await supabase
-      .from("customer_touchpoints")
-      .insert({
-        customer_id: selected.id,
-        channel: touchChannel,
-        note: touchNote.trim(),
-      });
+    const { error: err } = await supabase.from("customer_touchpoints").insert({
+      customer_id: selected.id,
+      channel: touchChannel,
+      note: touchNote.trim(),
+    });
     setBusy(false);
     if (err) {
       setError(err.message);
@@ -482,7 +525,15 @@ export default function CustomersWorkspace() {
           {notice}
         </p>
       )}
-      {copyAlert&&<div role="status" className="fixed bottom-6 right-6 z-[90] ui-surface flex items-center gap-2 border border-[var(--border-subtle)] px-4 py-3 text-sm font-medium shadow-[var(--shadow-lg)]"><CheckCircle2 size={16}/>{copyAlert}</div>}
+      {copyAlert && (
+        <div
+          role="status"
+          className="fixed bottom-6 right-6 z-[90] ui-surface flex items-center gap-2 border border-[var(--border-subtle)] px-4 py-3 text-sm font-medium shadow-[var(--shadow-lg)]"
+        >
+          <CheckCircle2 size={16} />
+          {copyAlert}
+        </div>
+      )}
       {error && (
         <p
           role="alert"
@@ -495,7 +546,7 @@ export default function CustomersWorkspace() {
         aria-label="Customer module"
         className="flex gap-2 border-b border-[var(--border-subtle)] pb-3"
       >
-        {(["customers", "stats"] as const).map((item) => (
+        {(["customers", "stats", "quotes"] as const).map((item) => (
           <button
             key={item}
             type="button"
@@ -503,7 +554,7 @@ export default function CustomersWorkspace() {
             aria-current={tab === item ? "page" : undefined}
             onClick={() => setTab(item)}
           >
-            {item === "customers" ? "Customers" : "Stats"}
+            {item === "customers" ? "Customers" : item === "stats" ? "Stats" : "Quotes & Tenders"}
           </button>
         ))}
       </nav>
@@ -511,6 +562,8 @@ export default function CustomersWorkspace() {
         <p role="status" className="ui-meta">
           Loading persistent customer records…
         </p>
+      ) : tab === "quotes" ? (
+          <CustomerQuotesPanel prefillCustomerId={createQuoteCustomerId} createRequestToken={createQuoteToken} onPrefillHandled={()=>setCreateQuoteCustomerId(undefined)}/>
       ) : tab === "stats" ? (
         <CustomerStats
           customers={customers}
@@ -526,20 +579,58 @@ export default function CustomersWorkspace() {
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm font-bold" aria-label="Customer account summary and exception filters">
-              <button type="button" className="font-bold underline-offset-4 hover:underline" onClick={()=>openException("All")}>
-                {customers.filter(c=>c.status!=="Archived").length} accounts
+            <div
+              className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm font-bold"
+              aria-label="Customer account summary and exception filters"
+            >
+              <button
+                type="button"
+                className="font-bold underline-offset-4 hover:underline"
+                onClick={() => openException("All")}
+              >
+                {customers.filter((c) => c.status !== "Archived").length}{" "}
+                accounts
               </button>
-              {(["Renewal Pending","Expired","Suspended","Under Review"] as const).map(flag=>
+              {(
+                [
+                  "Renewal Pending",
+                  "Expired",
+                  "Suspended",
+                  "Under Review",
+                ] as const
+              ).map((flag) => (
                 <span key={flag} className="inline-flex items-center gap-2">
-                  <span className="text-[var(--text-secondary)]" aria-hidden="true">·</span>
-                  <button type="button" aria-pressed={filter===flag} className={`font-bold underline-offset-4 hover:underline focus-visible:underline ${filter===flag?"underline":""}`} onClick={()=>openException(flag)}>
-                    {exceptions[flag]} {flag==="Suspended"?"suspended":flag==="Under Review"?"under review":flag==="Expired"?"expired":"renewal pending"}
+                  <span
+                    className="text-[var(--text-secondary)]"
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    aria-pressed={filter === flag}
+                    className={`font-bold underline-offset-4 hover:underline focus-visible:underline ${filter === flag ? "underline" : ""}`}
+                    onClick={() => openException(flag)}
+                  >
+                    {exceptions[flag]}{" "}
+                    {flag === "Suspended"
+                      ? "suspended"
+                      : flag === "Under Review"
+                        ? "under review"
+                        : flag === "Expired"
+                          ? "expired"
+                          : "renewal pending"}
                   </button>
                 </span>
-              )}
+              ))}
             </div>
-            <button className="ui-button ui-button-secondary" onClick={exportCsv} type="button"><Download size={15}/> Export</button>
+            <button
+              className="ui-button ui-button-secondary"
+              onClick={exportCsv}
+              type="button"
+            >
+              <Download size={15} /> Export
+            </button>
           </div>
 
           {!operationalReady && (
@@ -555,15 +646,79 @@ export default function CustomersWorkspace() {
             </p>
           )}
           <div className="flex flex-wrap items-end gap-3">
-            <label className="relative min-w-[220px] flex-1"><span className="sr-only">Search customers</span><Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-[var(--text-secondary)]"/><input className="ui-field w-full pl-9" placeholder="Search customers, code or contact" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-            <div aria-label="Segment and exception filters" className="flex flex-wrap gap-1">
-              {["All","Institutional","Retail","Renewal Pending","Expired","Suspended","Under Review","Off-cycle"].map(item=><button type="button" key={item} aria-pressed={filter===item} className={`ui-button ui-button-secondary text-xs ${filter===item?"font-bold underline":""}`} onClick={()=>setFilter(item)}>{item}</button>)}
+            <label className="relative min-w-[220px] flex-1">
+              <span className="sr-only">Search customers</span>
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-[var(--text-secondary)]" />
+              <input
+                className="ui-field w-full pl-9"
+                placeholder="Search customers, code or contact"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <div
+              aria-label="Segment and exception filters"
+              className="flex flex-wrap gap-1"
+            >
+              {[
+                "All",
+                "Institutional",
+                "Retail",
+                "Renewal Pending",
+                "Suspended",
+              ].map((item) => (
+                <button
+                  type="button"
+                  key={item}
+                  aria-pressed={filter === item}
+                  className={`ui-button ui-button-secondary text-xs ${filter === item ? "font-bold underline" : ""}`}
+                  onClick={() => setFilter(item)}
+                >
+                  {item}
+                </button>
+              ))}
             </div>
-            <select aria-label="Delivery zone" className="ui-field" value={zone} onChange={e=>setZone(e.target.value)}><option value="All">All zones</option>{zoneOptions.map(item=><option key={item}>{item}</option>)}</select>
-            <select aria-label="Sort customers" className="ui-field" value={sort} onChange={e=>setSort(e.target.value as SortKey)}><option value="name">Name</option><option value="last">Last order</option><option value="value">Order value</option><option value="renewal">Renewal date</option></select>
-            <label className="inline-flex items-center gap-2 text-sm font-medium whitespace-nowrap"><input type="checkbox" checked={hideZeroHistory} onChange={e=>setHideZeroHistory(e.target.checked)} disabled={!operationalReady}/> Hide zero-history accounts</label>
+            <select
+              aria-label="Delivery zone"
+              className="ui-field"
+              value={zone}
+              onChange={(e) => setZone(e.target.value)}
+            >
+              <option value="All">All zones</option>
+              {zoneOptions.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Sort customers"
+              className="ui-field"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as SortKey)}
+            >
+              <option value="name">Name</option>
+              <option value="last">Last order</option>
+              <option value="value">Order value</option>
+              <option value="renewal">Renewal date</option>
+            </select>
+            <label className="inline-flex items-center gap-2 text-sm font-medium whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={hideZeroHistory}
+                onChange={(e) => setHideZeroHistory(e.target.checked)}
+                disabled={!operationalReady}
+              />{" "}
+              Hide zero-history accounts
+            </label>
           </div>
-          {filter!=="All"&&<button type="button" className="ui-meta underline" onClick={()=>openException("All")}>Clear exception filter · {filtered.length} matching accounts</button>}
+          {filter !== "All" && (
+            <button
+              type="button"
+              className="ui-meta underline"
+              onClick={() => openException("All")}
+            >
+              Clear exception filter · {filtered.length} matching accounts
+            </button>
+          )}
           {filtered.length === 0 ? (
             <EmptyState
               title="No matching customers"
@@ -573,34 +728,145 @@ export default function CustomersWorkspace() {
             <Card padding="p-0" className="overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="ui-table min-w-[940px] w-full text-left">
-                  <thead><tr>
-                    {["Customer & ID","Contact","Zone & Cadence","Last Order","Order Value","Status & Flag"].map((heading,index)=>
-                      <th key={heading} title={heading==="Last Order"?"Fill rate and verified delivery/POD details are available in the customer drawer.":undefined} className={`px-4 py-3 whitespace-nowrap ${index===4?"text-right":""}`}>{heading}{heading==="Last Order"&&<span className="ml-1 cursor-help" aria-label="View fulfillment verification in customer details">ⓘ</span>}</th>)}
-                  </tr></thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)]">{filtered.map(c=>{
-                    const last=dates.get(c.id)??null;
-                    const amount=values.get(c.id)??0;
-                    const flag=customerException(c);
-                    return <tr key={c.id} tabIndex={0} role="button" aria-label={"Open "+c.name}
-                      className="group cursor-pointer hover:bg-[var(--bg-canvas)] focus-visible:outline-2 focus-visible:outline-[var(--brand-accent)]"
-                      onClick={()=>setSelectedId(c.id)}
-                      onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();setSelectedId(c.id)}}}>
-                      <td className="px-4 py-4">
-                        <div className="flex items-center gap-2"><span className="font-semibold whitespace-nowrap">{c.name}</span><ChevronRight size={15} className="shrink-0 opacity-30 transition-transform group-hover:translate-x-1 group-hover:opacity-100"/></div>
-                        <div className="ui-meta whitespace-nowrap"><span className="font-mono">{c.id}</span> · {c.is_institutional?"Institutional · "+c.segment:"Retail"}</div>
-                      </td>
-                      <td className="px-4 py-4"><div className="whitespace-nowrap text-sm">{c.contact_person}</div>
-                        <div className="flex items-center gap-1 whitespace-nowrap"><a href={"tel:"+c.phone} className="ui-meta underline" onClick={e=>e.stopPropagation()}>{c.phone}</a>
-                          <button type="button" className="ui-button ui-button-ghost ui-button-compact" aria-label={"Copy phone for "+c.name}
-                            onClick={e=>{e.stopPropagation();void copyField(c.phone,"Phone")}}><Copy size={13}/></button>
-                        </div>
-                      </td>
-                      <td className="px-4 py-4"><div className="whitespace-nowrap text-sm">{c.delivery_zone}</div><span className="ui-meta whitespace-nowrap">{c.recurring_cadence??"Ad-hoc"}</span></td>
-                      <td className="px-4 py-4 whitespace-nowrap text-sm">{last?dateText(last):<span className="ui-meta">No history</span>}</td>
-                      <td className={`px-4 py-4 text-right whitespace-nowrap text-sm tabular-nums ${amount===0?"text-[var(--text-secondary)]":"font-medium"}`}>{operationalReady?(amount?kes(amount):"KES 0"):"—"}</td>
-                      <td className="px-4 py-4 whitespace-nowrap"><div className="flex items-center gap-2"><StatusBadge status={customerLifecycle(c)}/>{flag&&<span className="ui-meta font-semibold">{flag==="Suspended"&&c.contract_status.toLowerCase().includes("overdue")?"Overdue":flag}</span>}</div></td>
+                  <thead>
+                    <tr>
+                      {[
+                        "Customer & ID",
+                        "Contact",
+                        "Zone & Cadence",
+                        "Last Order",
+                        "Order Value",
+                        "Status & Flag",
+                      ].map((heading, index) => (
+                        <th
+                          key={heading}
+                          title={
+                            heading === "Last Order"
+                              ? "Fill rate and verified delivery/POD details are available in the customer drawer."
+                              : undefined
+                          }
+                          className={`px-4 py-3 whitespace-nowrap ${index === 4 ? "text-right" : ""}`}
+                        >
+                          {heading}
+                          {heading === "Last Order" && (
+                            <span
+                              className="ml-1 cursor-help"
+                              aria-label="View fulfillment verification in customer details"
+                            >
+                              ⓘ
+                            </span>
+                          )}
+                        </th>
+                      ))}
                     </tr>
-                  })}</tbody>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {filtered.map((c) => {
+                      const last = dates.get(c.id) ?? null;
+                      const amount = values.get(c.id) ?? 0;
+                      const flag = customerException(c);
+                      return (
+                        <tr
+                          key={c.id}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={"Open " + c.name}
+                          className="group cursor-pointer hover:bg-[var(--bg-canvas)] focus-visible:outline-2 focus-visible:outline-[var(--brand-accent)]"
+                          onClick={() => setSelectedId(c.id)}
+                          onKeyDown={(e) => {
+                            if (
+                              e.target === e.currentTarget &&
+                              (e.key === "Enter" || e.key === " ")
+                            ) {
+                              e.preventDefault();
+                              setSelectedId(c.id);
+                            }
+                          }}
+                        >
+                          <td className="px-4 py-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold whitespace-nowrap">
+                                {c.name}
+                              </span>
+                              <ChevronRight
+                                size={15}
+                                className="shrink-0 opacity-30 transition-transform group-hover:translate-x-1 group-hover:opacity-100"
+                              />
+                            </div>
+                            <div className="ui-meta whitespace-nowrap">
+                              {c.is_institutional
+                                ? "Institutional · " + c.segment
+                                : "Retail"}
+                            </div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="whitespace-nowrap text-sm">
+                              {c.contact_person}
+                            </div>
+                            <div className="flex items-center gap-1 whitespace-nowrap">
+                              <a
+                                href={"tel:" + c.phone}
+                                className="ui-meta underline"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {c.phone}
+                              </a>
+                              <button
+                                type="button"
+                                className="ui-button ui-button-ghost ui-button-compact"
+                                aria-label={"Copy phone for " + c.name}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void copyField(c.phone, "Phone");
+                                }}
+                              >
+                                <Copy size={13} />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="whitespace-nowrap text-sm">
+                              {c.delivery_zone}
+                            </div>
+                            <span className="ui-meta whitespace-nowrap">
+                              {c.recurring_cadence ?? "Ad-hoc"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-4 whitespace-nowrap text-sm">
+                            {last ? (
+                              dateText(last)
+                            ) : (
+                              <span className="ui-meta">No history</span>
+                            )}
+                          </td>
+                          <td
+                            className={`px-4 py-4 text-right whitespace-nowrap text-sm tabular-nums ${amount === 0 ? "text-[var(--text-secondary)]" : "font-medium"}`}
+                          >
+                            {operationalReady
+                              ? amount
+                                ? kes(amount)
+                                : "KES 0"
+                              : "—"}
+                          </td>
+                          <td className="px-4 py-4 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <StatusBadge status={customerLifecycle(c)} />
+                              {flag && (
+                                <span className="ui-meta font-semibold">
+                                  {flag === "Suspended" &&
+                                  c.contract_status
+                                    .toLowerCase()
+                                    .includes("overdue")
+                                    ? "Overdue"
+                                    : flag}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
                 </table>
               </div>
             </Card>
@@ -626,8 +892,6 @@ export default function CustomersWorkspace() {
           >
             <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
               <div>
-                <div className="flex items-center gap-2"><p className="ui-meta font-mono">{selected.id}</p><button type="button" className="ui-button ui-button-ghost ui-button-compact" aria-label="Copy customer identifier" onClick={()=>void copyField(selected.id,"Customer ID")}><Copy size={13}/></button></div>
-                {selected.id.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0]&&<button type="button" className="ui-meta inline-flex items-center gap-1 font-mono" onClick={()=>void copyField(selected.id.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)![0],"UUID")}>Copy raw UUID <Copy size={12}/></button>}
                 <h2 className="ui-section-title mt-1">{selected.name}</h2>
                 <p className="ui-meta">
                   {selected.is_institutional ? "Institutional" : "Retail"} ·{" "}
@@ -644,7 +908,6 @@ export default function CustomersWorkspace() {
               </button>
             </div>
             <div className="space-y-6 p-5">
-
               <div className="flex flex-wrap gap-2">
                 <StatusBadge status={selected.status} />
                 <StatusBadge status={selected.contract_status} />
@@ -667,12 +930,43 @@ export default function CustomersWorkspace() {
                   </button>
                 )}
               </div>
-              <section>
-                <h3 className="ui-section-title mb-3">Commercial & Fulfillment</h3>
-                <div className="mb-3 space-y-2 text-sm"><p><strong>Contract:</strong> {currentAgreement(selected.id)?.tender_reference??"No contract linked"} {selected.is_institutional&&canEdit&&!currentAgreement(selected.id)&&<button className="ui-meta underline" type="button" onClick={()=>setTenderOpen(true)}>· Create</button>}</p><p><strong>Fulfillment:</strong> {insights.byId.get(selected.id)?.lastVerifiedDeliveryDate ? ((insights.byId.get(selected.id)?.fillRate??0).toFixed(1)+"% fill rate") : "Unverified · No verified POD"} <span className="ui-meta" title="Fill rate is based on persisted order-line quantities. Verification requires accepted POD receipts.">ⓘ</span></p><p><strong>Next expected delivery:</strong> {nextExpectedDate(dates.get(selected.id)??null,selected.recurring_cadence)?dateText(nextExpectedDate(dates.get(selected.id)??null,selected.recurring_cadence)):"Not scheduled"} <span className="ui-meta">Estimated from cadence, not a confirmed delivery booking.</span></p></div>
+              <details open className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4">
+                <summary className="ui-section-title mb-3 cursor-pointer">Fulfillment</summary>
+                <div className="mb-3 space-y-2 text-sm">
+                  <p>
+                    <strong>Fulfillment:</strong>{" "}
+                    {insights.byId.get(selected.id)?.lastVerifiedDeliveryDate
+                      ? (insights.byId.get(selected.id)?.fillRate ?? 0).toFixed(
+                          1,
+                        ) + "% fill rate"
+                      : "Unverified · No verified POD"}{" "}
+                    <span
+                      className="ui-meta"
+                      title="Fill rate is based on persisted order-line quantities. Verification requires accepted POD receipts."
+                    >
+                      ⓘ
+                    </span>
+                  </p>
+                  <p>
+                    <strong>Next expected delivery:</strong>{" "}
+                    {nextExpectedDate(
+                      dates.get(selected.id) ?? null,
+                      selected.recurring_cadence,
+                    )
+                      ? dateText(
+                          nextExpectedDate(
+                            dates.get(selected.id) ?? null,
+                            selected.recurring_cadence,
+                          ),
+                        )
+                      : "Not scheduled"}{" "}
+                    <span className="ui-meta">
+                      Estimated from cadence, not a confirmed delivery booking.
+                    </span>
+                  </p>
+                </div>
                 <dl className="grid gap-3 sm:grid-cols-2">
                   {[
-
                     [
                       "Delivery location",
                       selected.delivery_zone + ", " + selected.county,
@@ -705,12 +999,45 @@ export default function CustomersWorkspace() {
                     </div>
                   ))}
                 </dl>
-              </section>
-              <section className="space-y-2"><h3 className="ui-section-title">Contact & Notes</h3><div className="flex flex-wrap gap-2 text-sm"><a className="ui-button ui-button-secondary" href={"tel:"+selected.phone}><Phone size={14}/> Call {selected.phone}</a><button type="button" className="ui-button ui-button-secondary" onClick={()=>void copyField(selected.phone,"Phone")}><Copy size={14}/> Copy phone</button><button type="button" className="ui-button ui-button-secondary" onClick={()=>void copyField(selected.email,"Email")}><Copy size={14}/> Copy email</button><a className="ui-button ui-button-secondary" href={"mailto:"+selected.email}>Email</a></div><p className="ui-meta">Internal notes are recorded as account touchpoints in the activity timeline.</p></section>
-              <details className="border-t border-[var(--border-subtle)] pt-3"><summary className="cursor-pointer text-sm font-medium">Finance / Legacy</summary><dl className="mt-3 grid gap-2 text-sm"><div>Payment terms: {selected.payment_terms}</div><div>Credit limit: {kes(selected.credit_limit_kes)}</div></dl></details>
-              <section>
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="ui-section-title">Orders</h3>
+              </details>
+              <details className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4">
+                <summary className="ui-section-title cursor-pointer">Contact</summary>
+                <div className="flex flex-wrap gap-2 text-sm">
+                  <a
+                    className="ui-button ui-button-secondary"
+                    href={"tel:" + selected.phone}
+                  >
+                    <Phone size={14} /> Call {selected.phone}
+                  </a>
+                  <button
+                    type="button"
+                    className="ui-button ui-button-secondary"
+                    onClick={() => void copyField(selected.phone, "Phone")}
+                  >
+                    <Copy size={14} /> Copy phone
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-button ui-button-secondary"
+                    onClick={() => void copyField(selected.email, "Email")}
+                  >
+                    <Copy size={14} /> Copy email
+                  </button>
+                  <a
+                    className="ui-button ui-button-secondary"
+                    href={"mailto:" + selected.email}
+                  >
+                    Email
+                  </a>
+                </div>
+                <p className="ui-meta">
+                  Internal notes are recorded as account touchpoints in the
+                  activity timeline.
+                </p>
+              </details>
+              <details className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4">
+                <summary className="ui-section-title cursor-pointer">Orders</summary>
+                <div className="mt-3 flex items-center justify-end gap-3">
                   <Link
                     className="ui-button ui-button-secondary"
                     href={
@@ -742,13 +1069,11 @@ export default function CustomersWorkspace() {
                     </p>
                   )}
                 </div>
-              </section>
+              </details>
               {selected.is_institutional && (
-                <section>
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="ui-section-title">
-                      Tender agreements & prices
-                    </h3>
+                <details className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4">
+                  <summary className="ui-section-title cursor-pointer">Quotes & Agreements</summary>
+                  <div className="mt-3 flex items-center justify-end gap-3">
                     {canEdit && (
                       <button
                         className="ui-button ui-button-secondary"
@@ -759,6 +1084,20 @@ export default function CustomersWorkspace() {
                       </button>
                     )}
                   </div>
+                  {(() => {
+                    const linked=approvedQuotes.find(q=>q.customer_id===selected.id&&q.quote_number===selected.tender_reference);
+                    if(!linked)return canEdit?<button type="button" className="ui-button ui-button-primary" onClick={()=>{setCreateQuoteCustomerId(selected.id);setCreateQuoteToken(x=>x+1);setSelectedId(null);setTab("quotes");}}><Plus size={14}/> New Quote</button>:<p className="ui-meta">No approved quote linked to this customer.</p>;
+                    const openPdf=async()=>{
+                     const popup=window.open("about:blank","_blank");if(popup)popup.opener=null;
+                     let res=await fetch("/api/bos/quotes/"+linked.id+"/pdf",{credentials:"same-origin"});
+                     if(res.status===404&&canEdit)res=await fetch("/api/bos/quotes/"+linked.id+"/pdf",{method:"POST",credentials:"same-origin"});
+                     const body=await res.json() as {url?:string;error?:string};
+                     if(res.ok&&body.url){if(popup)popup.location.href=body.url;else window.location.assign(body.url);}
+                     else{popup?.close();setError(body.error??"Unable to view quotation PDF.");}
+                    };
+                    return <QuoteDocumentCard quoteId={linked.id} quoteNumber={linked.quote_number}
+                     version={linked.version} ready={Boolean(linked.pdf_storage_path)} onOpen={()=>void openPdf()}/>;
+                   })()}
                   <CustomerTenderPanel
                     key={selected.id}
                     customer={selected}
@@ -772,11 +1111,11 @@ export default function CustomersWorkspace() {
                     open={tenderOpen}
                     setOpen={setTenderOpen}
                   />
-                </section>
+                </details>
               )}
-              <section>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="ui-section-title">Activity timeline</h3>
+              <details className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4">
+                <summary className="ui-section-title cursor-pointer">Activity Timeline</summary>
+                <div className="mt-3 flex items-center justify-end gap-2">
                   {canEdit && (
                     <button
                       className="ui-button ui-button-secondary"
@@ -808,9 +1147,10 @@ export default function CustomersWorkspace() {
                     <p className="ui-meta">No touchpoints recorded yet.</p>
                   )}
                 </div>
-              </section>
-              <section>
-                <h3 className="ui-section-title">Finance</h3>
+              </details>
+              <details className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] p-4">
+                <summary className="ui-section-title cursor-pointer">Finance</summary>
+                <dl className="mt-3 grid gap-2 text-sm"><div>Payment terms: {selected.payment_terms}</div><div>Credit limit: {kes(selected.credit_limit_kes)}</div></dl>
                 <p className="ui-meta mb-2">
                   Receivables and payments are managed by the authoritative
                   Finance module.
@@ -818,7 +1158,7 @@ export default function CustomersWorkspace() {
                 <Link className="ui-button ui-button-secondary" href="/finance">
                   Open Finance
                 </Link>
-              </section>
+              </details>
             </div>
           </aside>
         </div>
@@ -835,7 +1175,22 @@ export default function CustomersWorkspace() {
         }}
         size="xl"
       >
-        <CustomerAccountForm form={form} setForm={setForm} zoneOptions={zoneOptions} addZone={addZone} setAddZone={setAddZone} busy={busy} editing={editOpen} onSubmit={e=>void saveCustomer(e,editOpen)} onCancel={()=>{setCreateOpen(false);setEditOpen(false)}} />
+        <CustomerAccountForm
+          form={form}
+          setForm={setForm}
+          customerId={editOpen?selected?.id:undefined}
+          approvedQuotes={approvedQuotes}
+          zoneOptions={zoneOptions}
+          addZone={addZone}
+          setAddZone={setAddZone}
+          busy={busy}
+          editing={editOpen}
+          onSubmit={(e) => void saveCustomer(e, editOpen)}
+          onCancel={() => {
+            setCreateOpen(false);
+            setEditOpen(false);
+          }}
+        />
       </Modal>
       <Modal
         open={touchOpen}

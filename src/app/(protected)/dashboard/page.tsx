@@ -40,6 +40,7 @@ import { Card, PageHeader } from "@/components/ui/primitives";
 import { useConfirmedOrderFeed, persistentOrderHref } from "@/components/orders/useConfirmedOrderFeed";
 import { usePersistentDashboardFeed } from "@/components/dashboard/usePersistentDashboardFeed";
 import {useCustomerAlerts,customerLink} from "@/components/customers/useCustomerAlerts";
+import {useQuoteApprovals} from "@/components/customers/useQuoteApprovals";
 import { PersistentOrdersWorkspace } from "@/components/orders/PersistentOrdersWorkspace";
 import type { InventoryBatch } from "@/lib/features/inventory-module/contract";
 import { useBos } from "@/lib/services/bos-context";
@@ -106,6 +107,7 @@ export default function DashboardPage() {
   const { confirmedOrders, allOrders: liveOrders, ordersUnavailable, ordersReady, isLimited: orderLimit } = useConfirmedOrderFeed(Boolean(currentUser) && can("orders.view"));
   const { finance, inventory, financeError, inventoryError, updatedAt } = usePersistentDashboardFeed(Boolean(currentUser) && can("finance.view"), Boolean(currentUser) && can("inventory.view"));
   const {customerAlerts}=useCustomerAlerts(Boolean(currentUser)&&can("customers.view")&&can("orders.view"));
+  const pendingQuotes=useQuoteApprovals(Boolean(currentUser)&&can("customers.view"));
   const [createOrderOpen, setCreateOrderOpen] = useState(false);
   const [orderCreated, setOrderCreated] = useState(false);
   const [brief, setBrief] = useState<{
@@ -608,6 +610,12 @@ export default function DashboardPage() {
   // Action Center displays only current, authenticated persistent records.
   // Legacy demonstration queues remain available elsewhere but are not mixed into live actions.
   const dashboardActions: DashboardAction[] = [
+    ...pendingQuotes.map(q=>({
+      id:"quote-approval:"+q.id,title:q.quote_number+" · "+(q.description||"Customer quote"),
+      detail:q.status==="Draft"?"Draft quote requires approval":"Independent pricing approval required",
+      href:"/customers?tab=quotes&quoteId="+encodeURIComponent(q.id),
+      action:"Review quote",category:"Quote approvals",urgency:"important" as const,
+    })),
     ...customerAlerts.map(alert=>({id:"customer-alert:"+alert.id,title:alert.title,detail:alert.detail,href:customerLink(alert.customerId),action:"Review customer",category:alert.category,urgency:alert.urgency})),
     ...confirmedOrders.map((order) => ({
       id: "persisted-order:" + order.id,
